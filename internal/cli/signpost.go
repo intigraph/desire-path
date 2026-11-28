@@ -34,7 +34,10 @@ Environment:
                                  cardinality (default 100).
   DP_SIGNPOST_TIMEOUT_MS         Semantic lookup budget (default 150).
   DP_SIGNPOST_BOBBIN_URL         The /search route; /refs is derived from it.
-  DP_SIGNPOST_REPO               Repository scope for the lookup.`,
+  DP_SIGNPOST_REPO               Repository scope for the lookup.
+  DP_SIGNPOST_LOG                Opt-in event log path; empty disables logging.
+                                 --shanty-log explicitly selects the canonical
+                                 host path instead, ignoring this override.`,
 	Example: `  echo '{"tool_name":"Bash","tool_input":{"command":"rg retry ."},"tool_response":""}' | dp signpost
   DP_SIGNPOST_CONDITION=payload-signpost dp signpost < payload.json`,
 	RunE: runSignpost,
@@ -51,8 +54,10 @@ const defaultSignpostCondition = "payload-gated-signpost"
 var signpostPrefetchCmd = &cobra.Command{Use: "signpost-prefetch", Hidden: true, RunE: runSignpostPrefetch}
 var signpostFetchCmd = &cobra.Command{Use: "signpost-fetch", Hidden: true, RunE: runSignpostFetch}
 var fetchID, fetchQuery, fetchFamily, fetchSymbol string
+var signpostShantyLog bool
 
 func init() {
+	signpostCmd.Flags().BoolVar(&signpostShantyLog, "shanty-log", false, "explicitly log to the configured host path, ignoring harness overrides")
 	signpostFetchCmd.Flags().StringVar(&fetchID, "id", "", "tool-use join key")
 	signpostFetchCmd.Flags().StringVar(&fetchQuery, "query", "", "semantic query")
 	signpostFetchCmd.Flags().StringVar(&fetchFamily, "family", "", "discovered intent family")
@@ -125,7 +130,7 @@ func runSignpost(cmd *cobra.Command, _ []string) error {
 	timeout := time.Duration(envInt("DP_SIGNPOST_TIMEOUT_MS", 150)) * time.Millisecond
 	cfg := signpost.Config{Threshold: threshold, Timeout: timeout,
 		BobbinURL: env("DP_SIGNPOST_BOBBIN_URL", "http://localhost:3000/search"),
-		LogPath:   env("DP_SIGNPOST_LOG", ""), Condition: env("DP_SIGNPOST_CONDITION", defaultSignpostCondition),
+		LogPath:   signpostLogPath(signpostShantyLog), Condition: env("DP_SIGNPOST_CONDITION", defaultSignpostCondition),
 		TaskID: os.Getenv("DP_SIGNPOST_TASK_ID"), Model: os.Getenv("DP_SIGNPOST_MODEL_FAMILY"),
 		Repo: os.Getenv("DP_SIGNPOST_REPO"), CacheDir: signpostCacheDir(),
 		Payload:         os.Getenv("DP_SIGNPOST_PAYLOAD") == "1",
