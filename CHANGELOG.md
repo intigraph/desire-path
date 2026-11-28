@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.13.0](https://github.com/intigraph/desire-path/compare/v0.12.3...v0.13.0) (2026-11-28)
+
+
+### Features
+
+* **feedback:** capture explicit capability desire categories ([043d273](https://github.com/intigraph/desire-path/commit/043d273beae84470224e04f5ebc8f87eb15a46fc))
+* **feedback:** capture explicit capability desire categories ([4336428](https://github.com/intigraph/desire-path/commit/433642873a983c1217f5551f5aecf257f68b069e))
+* **feedback:** scrub grouped summary fields before serialization ([f55b1e2](https://github.com/intigraph/desire-path/commit/f55b1e2862cdf54bb4a7ca12b6dfcdc81b4fdac0))
+
+
+### Bug Fixes
+
+* **feedback:** refresh categorized source interface witness ([2e71f1c](https://github.com/intigraph/desire-path/commit/2e71f1c282f9b3779f8035f037d3290ae6410263))
+* **hooks:** keep logging opt-in and unify bundle host path ([81afa75](https://github.com/intigraph/desire-path/commit/81afa756fc9ecf427823fdaf0392f0f87aa137ee))
+* **hooks:** resolve signpost evidence from configured shanty root ([e919f2e](https://github.com/intigraph/desire-path/commit/e919f2ed2588d5d2bad0dc64f897ecd511d9751a))
+* **hooks:** share configured signpost evidence log path ([3d01738](https://github.com/intigraph/desire-path/commit/3d017381266c01b41d252335685e28fb8699f11e))
+
 ## [0.12.3](https://github.com/intigraph/desire-path/compare/v0.12.2...v0.12.3) (2026-11-28)
 
 
