@@ -50,3 +50,20 @@ group plus work-item reader read-back. Preserve uncertain writes and prepared
 bytes; read before retrying. Receipt bookkeeping belongs in existing state, not
 a new feedback database. No background activation, automatic access request
 approval, or production write is included here.
+
+## Scrub boundary
+
+Before serializing a future group, call
+`internal/feedback.ScrubGroupFields` on the raw local pattern and reason.
+Its outward fields contain only fixed category labels and SHA-256 digests,
+never raw input substrings. Seeded secret, internal-hostname and absolute
+home-path controls exercise both fields. The raw rejection reason is still
+available locally; the exported reason fingerprint preserves correlation.
+Digests are not anonymization: low-entropy inputs can be guessed.
+
+The versioned closed profile must permit only its reviewed summary fields and
+explicit constrained writer provenance, ignoring only `rdf:type`.
+Unexpected transcript, command or session properties must fail validation.
+Source landing and pending schema proposals do not authorize loading or writing
+instances. A connector still needs independent review of actual grouped output,
+time-order/window checks and its governed transport boundary before activation.
