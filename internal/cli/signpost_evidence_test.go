@@ -43,11 +43,11 @@ func TestSignpostEvidenceSharesConfiguredLogAcrossLayouts(t *testing.T) {
 					}
 				}
 				want := filepath.Join(root, "logs", "dp-signpost-events.jsonl")
-				if got := signpostLogPath(); got != want {
+				if got := signpostLogPath(true); got != want {
 					t.Fatalf("log=%q want %q", got, want)
 				}
 				stamp := time.Unix(1795773600, 0).UTC()
-				if err := signpost.AppendEvent(signpostLogPath(), signpost.Event{Timestamp: stamp}); err != nil {
+				if err := signpost.AppendEvent(signpostLogPath(true), signpost.Event{Timestamp: stamp}); err != nil {
 					t.Fatal(err)
 				}
 				got, err := signpostEvidenceTime(want)
@@ -61,16 +61,16 @@ func TestSignpostEvidenceSharesConfiguredLogAcrossLayouts(t *testing.T) {
 
 func TestSignpostLogOverrideOptOutAndStandalone(t *testing.T) {
 	cleanSignpostEnv(t)
-	if signpostLogPath() != "" {
+	if signpostLogPath(false) != "" {
 		t.Fatal("standalone logging changed")
 	}
 	t.Setenv("SHANTY_ROOT", filepath.Join(os.Getenv("HOME"), "workspace/.shanty"))
 	t.Setenv("DP_SIGNPOST_LOG", "/tmp/custom-events.jsonl")
-	if signpostLogPath() != "/tmp/custom-events.jsonl" {
+	if signpostLogPath(false) != "/tmp/custom-events.jsonl" {
 		t.Fatal("override lost")
 	}
 	t.Setenv("DP_SIGNPOST_LOG", "")
-	if signpostLogPath() != "" {
+	if signpostLogPath(false) != "" {
 		t.Fatal("explicit opt-out lost")
 	}
 }
@@ -102,11 +102,36 @@ func TestSignpostBundleUsesSharedEvidenceCommand(t *testing.T) {
 	for _, raw := range HookBundle()["hooks"].([]any) {
 		h := raw.(map[string]any)
 		if h["event"] == "PostToolUse" && h["matcher"] == "Bash" {
-			if h["evidence"].(map[string]any)["command"] != "dp hooks signpost-evidence" {
+			if h["evidence"].(map[string]any)["command"] != "dp hooks signpost-evidence --shanty-log" {
 				t.Fatal("bundle uses a different reader")
 			}
 			return
 		}
 	}
 	t.Fatal("signpost evidence missing")
+}
+
+// vati has a Claude-only override; bundle writers and evidence must not split.
+func TestBundleLogIsIdenticalWithClaudeOverrideAndWithoutCodexOverride(t *testing.T) {
+	cleanSignpostEnv(t)
+	root := filepath.Join(os.Getenv("HOME"), "gt/shantytown/.shanty")
+	t.Setenv("SHANTY_ROOT", root)
+	want := filepath.Join(root, "logs", "dp-signpost-events.jsonl")
+	t.Setenv("DP_SIGNPOST_LOG", filepath.Join(os.Getenv("HOME"), ".local/log/legacy.jsonl"))
+	claude := signpostLogPath(true)
+	os.Unsetenv("DP_SIGNPOST_LOG")
+	codex := signpostLogPath(true)
+	if claude != want || codex != want {
+		t.Fatalf("Claude=%q Codex=%q want %q", claude, codex, want)
+	}
+	if signpostLogPath(false) != "" {
+		t.Fatal("root discovery enabled bare writer logging")
+	}
+	for _, raw := range HookBundle()["hooks"].([]any) {
+		h := raw.(map[string]any)
+		command, _ := h["command"].(string)
+		if strings.HasPrefix(command, "dp signpost") && !strings.HasPrefix(command, "dp signpost-prefetch") && command != "dp signpost --shanty-log" {
+			t.Fatalf("hook did not opt in explicitly: %s", command)
+		}
+	}
 }

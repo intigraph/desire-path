@@ -30,20 +30,20 @@
   {
    "event": "PostToolUse",
    "matcher": "Bash",
-   "command": "dp signpost",
+   "command": "dp signpost --shanty-log",
    "harnesses": [
     "claude",
     "codex"
    ],
    "evidence": {
-    "command": "dp hooks signpost-evidence",
+    "command": "dp hooks signpost-evidence --shanty-log",
     "max_age_seconds": 3600
    }
   },
   {
    "event": "PostToolUseFailure",
    "matcher": "Bash",
-   "command": "dp signpost",
+   "command": "dp signpost --shanty-log",
    "harnesses": [
     "claude"
    ]

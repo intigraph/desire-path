@@ -144,10 +144,7 @@ func signpostEnv(rawURL, logPath, searchMode string, skipCheck bool) (map[string
 		}
 		logPath = filepath.Join(home, ".local", "log", "dp-signpost-events.jsonl")
 	}
-	if logPath == "-" {
-		// An explicit empty value also disables the shanty-root default.
-		env["DP_SIGNPOST_LOG"] = ""
-	} else {
+	if logPath != "-" {
 		env["DP_SIGNPOST_LOG"] = logPath
 	}
 

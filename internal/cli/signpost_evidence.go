@@ -14,13 +14,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// signpostLogPath is shared by the hook writer and its evidence reader.
-// Explicit empty overrides keep logging disabled. Standalone use stays opt-in.
-func signpostLogPath() string {
-	if path, present := os.LookupEnv("DP_SIGNPOST_LOG"); present {
-		return path
+// Bare commands preserve opt-in logging. Both bundle commands explicitly
+// select the host path, ignoring per-harness DP_SIGNPOST_LOG differences.
+func signpostLogPath(fromShanty bool) string {
+	if !fromShanty {
+		return os.Getenv("DP_SIGNPOST_LOG")
 	}
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "" // cannot safely expand a home-relative root
+	}
 	root := os.Getenv("SHANTY_ROOT")
 	if root == "" {
 		config := os.Getenv("XDG_CONFIG_HOME")
@@ -79,20 +82,14 @@ func signpostEvidenceTime(path string) (int64, error) {
 }
 
 func init() {
-	hooksCmd.AddCommand(&cobra.Command{
+	var fromShanty bool
+	command := &cobra.Command{
 		Use: "signpost-evidence", Args: cobra.NoArgs,
 		Short: "Report the newest signpost log receipt timestamp (read-only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			path := signpostLogPath()
+			path := signpostLogPath(fromShanty)
 			if path == "" {
-				if _, explicit := os.LookupEnv("DP_SIGNPOST_LOG"); explicit {
-					return errors.New("signpost logging is disabled")
-				}
-				home, err := os.UserHomeDir()
-				if err != nil {
-					return err
-				}
-				path = filepath.Join(home, ".local", "log", "dp-signpost-events.jsonl")
+				return errors.New("no signpost log configured")
 			}
 			timestamp, err := signpostEvidenceTime(path)
 			if err != nil {
@@ -101,5 +98,7 @@ func init() {
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), timestamp)
 			return err
 		},
-	})
+	}
+	command.Flags().BoolVar(&fromShanty, "shanty-log", false, "use the canonical configured host log, ignoring harness overrides")
+	hooksCmd.AddCommand(command)
 }

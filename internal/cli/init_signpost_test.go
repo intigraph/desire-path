@@ -183,8 +183,8 @@ func TestSignpostLogShipsWithTheURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value, ok := env["DP_SIGNPOST_LOG"]; !ok || value != "" {
-		t.Errorf(`"-" must explicitly disable the log, including the shanty default, got %v`, env)
+	if _, ok := env["DP_SIGNPOST_LOG"]; ok {
+		t.Errorf(`"-" must disable the log, got %v`, env)
 	}
 }
 
