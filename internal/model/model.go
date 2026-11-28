@@ -15,7 +15,21 @@ const (
 	// CategoryTurnPattern indicates a recurring multi-tool turn pattern that
 	// signals the agent's intent didn't map cleanly to available tools.
 	CategoryTurnPattern = "turn-pattern"
+
+	// Explicit capability feedback; none of these grants authority.
+	CategoryMissingCommand = "missing-command"
+	CategoryRejectedCall   = "rejected-call"
+	CategoryAccessRequest  = "access-request"
 )
+
+// ValidDesireCategory keeps producer-supplied categories finite.
+func ValidDesireCategory(category string) bool {
+	switch category {
+	case CategoryEnvNeed, CategoryTurnPattern, CategoryMissingCommand, CategoryRejectedCall, CategoryAccessRequest:
+		return true
+	}
+	return false
+}
 
 // Desire represents a single failed tool call from an AI coding assistant.
 type Desire struct {
