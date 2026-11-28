@@ -45,8 +45,8 @@
       "kind": "interface",
       "source": "internal/source/source.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fsource%2Fsource.go",
-      "summary": "Source plugins expose Name, Description and Extract over raw bytes and normalized Fields; optional Installer methods govern hook setup and installed-state checks.",
-      "source_sha256": "22e15a3d17a4679e093b8fdfd08e6dd3c1abee980a90a4885e3616add7178023",
+      "summary": "Source plugins expose Name, Description and Extract over raw bytes and normalized Fields, including explicit finite feedback categories; optional Installer methods govern hook setup and installed-state checks.",
+      "source_sha256": "a5a49fb6bd7c7e65ca1175b8a57b5574f7d30eb5a3236690839b5cd939adb11a",
       "properties": {
         "interfaceKind": "library",
         "publicName": "internal source.Source and optional source.Installer"
