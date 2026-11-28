@@ -52,6 +52,12 @@ func Ingest(ctx context.Context, s store.Store, raw []byte, sourceName string) (
 // transcript is parsed to enrich the invocation with turn context (turn_id,
 // turn_sequence, turn_length).
 func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string) (model.Invocation, error) {
+	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
+		return model.Invocation{}, fmt.Errorf("unknown desire category: %q", fields.Category)
+	}
+	if fields.Category == model.CategoryRejectedCall && strings.TrimSpace(fields.Error) == "" {
+		return model.Invocation{}, fmt.Errorf("rejected-call requires a rejection reason in error")
+	}
 	fields = bashEvidence(fields)
 	var reviewFields *source.Fields
 	if os.Getenv("DP_QUIPU_REVIEW") == "1" {
@@ -75,11 +81,11 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	}
 
 	// Detect recovery: successful invocation for a tool that previously failed
-	if !inv.IsError {
+	if !inv.IsError && fields.Category == "" {
 		_ = s.DetectAndRecordRecovery(ctx, inv) // best-effort
 	}
 
-	if inv.IsError {
+	if inv.IsError || fields.Category != "" {
 		d := toDesire(fields, sourceName, inv.Timestamp, inv.Metadata)
 		if err := s.RecordDesire(ctx, d); err != nil {
 			return model.Invocation{}, fmt.Errorf("storing desire: %w", err)
@@ -123,12 +129,16 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 // and pre-marshaled metadata from the companion invocation for consistency.
 // It also auto-categorizes the desire based on error patterns.
 func toDesire(f *source.Fields, sourceName string, ts time.Time, metadata json.RawMessage) model.Desire {
+	category := f.Category
+	if category == "" {
+		category = analyze.CategorizeDesire(f.ToolName, f.Error, f.ToolInput)
+	}
 	return model.Desire{
 		ID:        uuid.New().String(),
 		ToolName:  f.ToolName,
 		ToolInput: f.ToolInput,
 		Error:     f.Error,
-		Category:  analyze.CategorizeDesire(f.ToolName, f.Error, f.ToolInput),
+		Category:  category,
 		Source:    sourceName,
 		SessionID: f.InstanceID,
 		CWD:       f.CWD,

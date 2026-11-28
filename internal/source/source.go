@@ -39,6 +39,8 @@ type Fields struct {
 	CWD string `json:"cwd,omitempty"`
 	// Error is the error message if the tool call failed (optional).
 	Error string `json:"error,omitempty"`
+	// Category is explicit feedback from a producer, never an access grant.
+	Category string `json:"category,omitempty"`
 	// Extra holds source-specific fields not mapped to universal fields.
 	Extra map[string]json.RawMessage `json:"extra,omitempty"`
 }
