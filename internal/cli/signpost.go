@@ -34,7 +34,11 @@ Environment:
                                  cardinality (default 100).
   DP_SIGNPOST_TIMEOUT_MS         Semantic lookup budget (default 150).
   DP_SIGNPOST_BOBBIN_URL         The /search route; /refs is derived from it.
-  DP_SIGNPOST_REPO               Repository scope for the lookup.`,
+  DP_SIGNPOST_REPO               Repository scope for the lookup.
+  DP_SIGNPOST_LOG                Event log path; explicit empty disables it.
+                                 Defaults to <configured shanty root>/logs/
+                                 dp-signpost-events.jsonl when a root is configured.
+                                 Standalone logging remains opt-in.`,
 	Example: `  echo '{"tool_name":"Bash","tool_input":{"command":"rg retry ."},"tool_response":""}' | dp signpost
   DP_SIGNPOST_CONDITION=payload-signpost dp signpost < payload.json`,
 	RunE: runSignpost,
@@ -125,7 +129,7 @@ func runSignpost(cmd *cobra.Command, _ []string) error {
 	timeout := time.Duration(envInt("DP_SIGNPOST_TIMEOUT_MS", 150)) * time.Millisecond
 	cfg := signpost.Config{Threshold: threshold, Timeout: timeout,
 		BobbinURL: env("DP_SIGNPOST_BOBBIN_URL", "http://localhost:3000/search"),
-		LogPath:   env("DP_SIGNPOST_LOG", ""), Condition: env("DP_SIGNPOST_CONDITION", defaultSignpostCondition),
+		LogPath:   signpostLogPath(), Condition: env("DP_SIGNPOST_CONDITION", defaultSignpostCondition),
 		TaskID: os.Getenv("DP_SIGNPOST_TASK_ID"), Model: os.Getenv("DP_SIGNPOST_MODEL_FAMILY"),
 		Repo: os.Getenv("DP_SIGNPOST_REPO"), CacheDir: signpostCacheDir(),
 		Payload:         os.Getenv("DP_SIGNPOST_PAYLOAD") == "1",
