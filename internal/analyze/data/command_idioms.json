@@ -1,0 +1,226 @@
+[
+  {
+    "command": [
+      "st",
+      "inbox"
+    ],
+    "flags": {
+      "-d": "<agent>",
+      "--file": "<file>"
+    },
+    "rules": [
+      {
+        "id": "st-inbox-stdin",
+        "trailing": "-"
+      },
+      {
+        "id": "st-inbox-file-stdin",
+        "flag": "--file",
+        "value": "-"
+      }
+    ]
+  },
+  {
+    "command": [
+      "st",
+      "agent",
+      "spawn"
+    ],
+    "flags": {
+      "--read": "<resource>",
+      "--read-id": "<id>"
+    },
+    "literals": [
+      "pr"
+    ],
+    "rules": [
+      {
+        "id": "st-spawn-pr-binding",
+        "flag": "--read",
+        "value": "pr"
+      }
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "paths"
+    ],
+    "flags": {
+      "--since": "<duration>"
+    },
+    "rules": [
+      {
+        "id": "dp-paths-relative-since",
+        "flag": "--since",
+        "relative": true
+      }
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "list"
+    ],
+    "flags": {
+      "--since": "<duration>"
+    },
+    "rules": [
+      {
+        "id": "dp-list-relative-since",
+        "flag": "--since",
+        "relative": true
+      }
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "log"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "show"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "diff"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "status"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "add"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "commit"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "push"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "fetch"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "checkout"
+    ]
+  },
+  {
+    "command": [
+      "git",
+      "switch"
+    ]
+  },
+  {
+    "command": [
+      "go",
+      "test"
+    ]
+  },
+  {
+    "command": [
+      "go",
+      "build"
+    ]
+  },
+  {
+    "command": [
+      "go",
+      "run"
+    ]
+  },
+  {
+    "command": [
+      "go",
+      "vet"
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "ingest"
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "inspect"
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "stats"
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "similar"
+    ]
+  },
+  {
+    "command": [
+      "dp",
+      "record"
+    ]
+  },
+  {
+    "command": [
+      "st",
+      "work"
+    ]
+  },
+  {
+    "command": [
+      "st",
+      "repo"
+    ]
+  },
+  {
+    "command": [
+      "st",
+      "agent"
+    ]
+  },
+  {
+    "command": [
+      "gh",
+      "pr"
+    ]
+  },
+  {
+    "command": [
+      "gh",
+      "api"
+    ]
+  },
+  {
+    "command": [
+      "gh",
+      "run"
+    ]
+  }
+]

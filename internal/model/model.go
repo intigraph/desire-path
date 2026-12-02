@@ -9,6 +9,9 @@ import (
 
 // Desire categories classify the nature of a failed tool call.
 const (
+	// CategoryArgumentDesire records an idiom expectation requiring verification.
+	CategoryArgumentDesire = "argument-desire"
+
 	// CategoryEnvNeed indicates a missing command or tool that could be installed.
 	CategoryEnvNeed = "env-need"
 
@@ -25,7 +28,7 @@ const (
 // ValidDesireCategory keeps producer-supplied categories finite.
 func ValidDesireCategory(category string) bool {
 	switch category {
-	case CategoryEnvNeed, CategoryTurnPattern, CategoryMissingCommand, CategoryRejectedCall, CategoryAccessRequest:
+	case CategoryArgumentDesire, CategoryEnvNeed, CategoryTurnPattern, CategoryMissingCommand, CategoryRejectedCall, CategoryAccessRequest:
 		return true
 	}
 	return false

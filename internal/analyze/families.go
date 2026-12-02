@@ -160,6 +160,11 @@ func AggregateFailureFamilies(desires []model.Desire, window time.Duration, end 
 	groups := map[string][]time.Time{}
 	info := map[string]FailureFamily{}
 	for _, d := range desires {
+		if d.Category == model.CategoryArgumentDesire {
+			r.Excluded++
+			r.ExcludedByReason["argument_desire"]++
+			continue
+		}
 		if d.Category == model.CategoryTurnPattern {
 			r.Excluded++
 			r.ExcludedByReason["turn_pattern"]++

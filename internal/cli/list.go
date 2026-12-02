@@ -48,11 +48,11 @@ Results are ordered by timestamp, newest first.`,
 		}
 
 		if listSince != "" {
-			d, err := parseDuration(listSince)
+			since, err := parseSinceAt(listSince, time.Now())
 			if err != nil {
 				return fmt.Errorf("invalid --since value %q: %w", listSince, err)
 			}
-			opts.Since = time.Now().Add(-d)
+			opts.Since = since
 		}
 
 		desires, err := s.ListDesires(context.Background(), opts)
@@ -92,7 +92,7 @@ Results are ordered by timestamp, newest first.`,
 }
 
 func init() {
-	listCmd.Flags().StringVar(&listSince, "since", "", "show desires within this duration (e.g., 30m, 24h, 7d)")
+	listCmd.Flags().StringVar(&listSince, "since", "", "show desires after RFC3339 time or within duration (e.g., 7d)")
 	listCmd.Flags().StringVar(&listSource, "source", "", "filter by source")
 	listCmd.Flags().StringVar(&listTool, "tool", "", "filter by tool name")
 	listCmd.Flags().StringVar(&listCategory, "category", "", "filter by category (e.g., env-need)")

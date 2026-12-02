@@ -29,6 +29,7 @@ Each row represents a unique tool name that has been recorded as a failed call,
 along with its frequency count, first/last occurrence, and any configured alias.`,
 	Example: `  dp paths
   dp paths --top 10
+  dp paths --since 7d
   dp paths --since 2026-02-01T00:00:00Z
   dp paths --turns
   dp paths --json`,
@@ -45,7 +46,7 @@ along with its frequency count, first/last occurrence, and any configured alias.
 
 		opts := store.PathOpts{Top: pathsTop}
 		if pathsSince != "" {
-			t, err := time.Parse(time.RFC3339, pathsSince)
+			t, err := parseSinceAt(pathsSince, time.Now())
 			if err != nil {
 				return fmt.Errorf("parse --since: %w", err)
 			}
@@ -67,7 +68,7 @@ along with its frequency count, first/last occurrence, and any configured alias.
 
 func init() {
 	pathsCmd.Flags().IntVar(&pathsTop, "top", 20, "maximum number of paths to display")
-	pathsCmd.Flags().StringVar(&pathsSince, "since", "", "only include desires after this time (RFC3339)")
+	pathsCmd.Flags().StringVar(&pathsSince, "since", "", "only include desires after RFC3339 time or within duration (e.g., 7d)")
 	pathsCmd.Flags().BoolVar(&pathsTurns, "turns", false, "show per-tool turn statistics (AVG_TURN_LEN, LONG_TURN_%)")
 	rootCmd.AddCommand(pathsCmd)
 }
@@ -111,7 +112,7 @@ func runPathsTurns(s store.Store) error {
 		Limit:     pathsTop,
 	}
 	if pathsSince != "" {
-		t, err := time.Parse(time.RFC3339, pathsSince)
+		t, err := parseSinceAt(pathsSince, time.Now())
 		if err != nil {
 			return fmt.Errorf("parse --since: %w", err)
 		}
