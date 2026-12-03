@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/intigraph/desire-path/compare/v0.13.0...v0.14.0) (2026-12-03)
+
+
+### Features
+
+* **analyze:** surface command shapes and argument expectations ([#74](https://github.com/intigraph/desire-path/issues/74)) ([04501bb](https://github.com/intigraph/desire-path/commit/04501bb468b74c450148578f2ca0e7aed9874eca))
+
 ## [0.13.0](https://github.com/intigraph/desire-path/compare/v0.12.3...v0.13.0) (2026-11-28)
 
 
