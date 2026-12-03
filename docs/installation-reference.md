@@ -155,6 +155,26 @@ See the [development guide](https://github.com/scbrown/desire-path/blob/main/boo
 
 [MIT](https://github.com/scbrown/desire-path/blob/main/LICENSE).
 
+Command argument patterns can be ranked with `dp command-shapes --since 7d --json`.
+It replaces values with placeholders, counts each shape once per desire, and ranks
+by count, declared distinct agents, then recency. Missing agent attribution and
+unsupported inputs are reported explicitly. A submitted pipeline is evidence of
+intent, not proof of which command failed. The default inventory cap is 10,000;
+exceeding `--max-records` refuses rather than returning partial rankings.
+
+With successful-call tracking (`dp init --track-all`), embedded
+[`command_idioms.json`](../internal/analyze/data/command_idioms.json) rules also record
+`argument-desire` observations for stdin markers, PR-read expectations and relative
+time filters. These are audit candidates: a matching idiom does **not** prove the
+tool ignored it. The original invocation stays successful. Inspect candidates with
+`dp list --category argument-desire --since 7d`; invocation metadata carries the
+rule IDs. `DP_AGENT` declares agent attribution; it is not authentication. Sessions
+are never counted as agents. Successful observations are excluded from failure-family
+counts. Shape reports do not publish graph facts or recruit jobs; the governed
+connector and an observed Chaski threshold crossing remain separate requirements.
+`dp paths --since 7d` and `dp list --since 7d` accept positive durations or RFC3339
+timestamps.
+
 Repeated failures can be measured with `dp failure-families --since <RFC3339> --until <RFC3339> --window 1h --max-records 10000 --json`. It groups by tool, parsed shell command-program shape and a bounded error class; compound commands are grouped as programs, without claiming which subcommand failed. Argument values, paths and error messages are absent from output. Unsupported wrappers and dynamic command identities are counted separately as UNKNOWN. Synthetic turn-pattern observations are excluded. `peak_window` measures the historical rolling maximum; `current_window` measures the window ending at `--until`. These are observations, not an alerting policy or a claim of complete capture.
 
 `--max-records` defaults to 10000 and accepts 1 through 100000. The store query

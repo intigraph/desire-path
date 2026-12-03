@@ -59,6 +59,7 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 		return model.Invocation{}, fmt.Errorf("rejected-call requires a rejection reason in error")
 	}
 	fields = bashEvidence(fields)
+	fields, idioms := argumentEvidence(fields)
 	var reviewFields *source.Fields
 	if os.Getenv("DP_QUIPU_REVIEW") == "1" {
 		hosts := strings.Split(os.Getenv("DP_QUIPU_HTTP_HOSTS"), ",")
@@ -81,12 +82,18 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	}
 
 	// Detect recovery: successful invocation for a tool that previously failed
-	if !inv.IsError && fields.Category == "" {
+	if !inv.IsError && fields.Category == "" && len(idioms) == 0 {
 		_ = s.DetectAndRecordRecovery(ctx, inv) // best-effort
 	}
 
-	if inv.IsError || fields.Category != "" {
+	if inv.IsError || fields.Category != "" || len(idioms) > 0 {
 		d := toDesire(fields, sourceName, inv.Timestamp, inv.Metadata)
+		if len(idioms) > 0 && !inv.IsError && fields.Category == "" {
+			d.Category = model.CategoryArgumentDesire
+			if d.Error == "" {
+				d.Error = "idiom expectation observed on successful call; semantic outcome unverified"
+			}
+		}
 		if err := s.RecordDesire(ctx, d); err != nil {
 			return model.Invocation{}, fmt.Errorf("storing desire: %w", err)
 		}
