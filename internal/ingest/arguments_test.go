@@ -39,3 +39,37 @@ func TestSuccessfulArgumentDesire(t *testing.T) {
 		})
 	}
 }
+
+func TestObservedErrorCommandShapes(t *testing.T) {
+	const observedError = "observed error signature in tool output; subprocess exit attribution unknown"
+	for _, command := range []string{"st inbox -d example-agent -", "git log private-value"} {
+		t.Run(command, func(t *testing.T) {
+			input, _ := json.Marshal(map[string]string{"command": command})
+			fields := &source.Fields{ToolName: "Bash", ToolInput: input, Error: observedError}
+			s := &fakeStore{}
+			inv, err := IngestFields(context.Background(), s, fields, "claude-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var metadata struct {
+				Shapes []string `json:"command_shapes"`
+			}
+			if err := json.Unmarshal(inv.Metadata, &metadata); err != nil {
+				t.Fatal(err)
+			}
+			want := "st inbox -d <agent> -"
+			if command == "git log private-value" {
+				want = "git log <arg>"
+			}
+			if len(metadata.Shapes) != 1 || metadata.Shapes[0] != want {
+				t.Fatalf("shapes=%v, want %q", metadata.Shapes, want)
+			}
+			if !inv.IsError || inv.Error != observedError || len(s.desires) != 1 || s.desires[0].Error != observedError || string(s.desires[0].Metadata) != string(inv.Metadata) {
+				t.Fatalf("error evidence changed: invocation=%+v desires=%+v", inv, s.desires)
+			}
+			if fields.Extra != nil {
+				t.Fatal("mutated caller metadata")
+			}
+		})
+	}
+}
