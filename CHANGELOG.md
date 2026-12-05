@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/intigraph/desire-path/compare/v0.14.0...v0.14.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **ingest:** retain normalized command shapes with error evidence ([#76](https://github.com/intigraph/desire-path/issues/76)) ([313e303](https://github.com/intigraph/desire-path/commit/313e303bfb872d0eb45e40989177b671148a1a46))
+
 ## [0.14.0](https://github.com/intigraph/desire-path/compare/v0.13.0...v0.14.0) (2026-12-03)
 
 
