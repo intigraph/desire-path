@@ -78,6 +78,7 @@ func TestEventLogLegacyTail(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
 		{"oversized", strings.Repeat("x", 100) + "\n{\"n\":1}\n{\"n\":2}\n", "{\"n\":1}\n{\"n\":2}\n"},
 		{"clipped", "{\"long\":\"" + strings.Repeat("x", 40) + "\"}\n{\"n\":2}\n", "{\"n\":2}\n"},
+		{"one byte over", strings.Repeat("{}\n", 7), strings.Repeat("{}\n", 6)},
 		{"boundary", "{}\n{\"n\":1}\n{\"n\":2}\n{}\n", "{\"n\":1}\n{\"n\":2}\n{}\n"},
 		{"incomplete", "{\"n\":1}\n{\"n\":2}\npartial", "{\"n\":2}\n"},
 	} {
