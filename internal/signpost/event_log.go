@@ -59,10 +59,18 @@ func appendEventRecord(path string, record []byte, limit int64) (err error) {
 	if err != nil {
 		return err
 	}
-	if info.Size()+int64(len(record)) > limit {
-		// Read no more than one generation, even for an unbounded legacy log.
-		start := max(int64(0), info.Size()-limit)
-		tail, readErr := io.ReadAll(io.NewSectionReader(f, start, limit))
+	var last [1]byte
+	if info.Size() > 0 {
+		if _, err = f.ReadAt(last[:], info.Size()-1); err != nil {
+			return err
+		}
+	}
+	if info.Size()+int64(len(record)) > limit || (info.Size() > 0 && last[0] != '\n') {
+		// Read at most one generation plus a boundary byte for legacy logs.
+		// Include the preceding byte to distinguish a boundary newline from
+		// a clipped first record without dropping a complete boundary record.
+		start := max(int64(0), info.Size()-limit-1)
+		tail, readErr := io.ReadAll(io.NewSectionReader(f, start, limit+1))
 		if readErr != nil {
 			return readErr
 		}

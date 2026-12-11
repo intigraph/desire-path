@@ -12,7 +12,9 @@ Never unlink the lock file; replacing its inode would split the lock domain.
 
 Before crossing the cap, stage a bounded suffix of the old file, discarding any
 clipped first record and incomplete last record, and atomically replace `.1`.
-Then atomically replace the active file with the new complete event. Readers can
+Then atomically replace the active file with the new complete event. An
+incomplete active tail also triggers rotation before appending, so interrupted
+records cannot swallow a later receipt. Readers can
 keep their open descriptor; the active pathname never disappears. This also
 bounds an oversized legacy file on the next successful append. No live logs are
 modified by source development.
@@ -21,7 +23,8 @@ Create directories with 0700 and files with 0600; repair existing log and lock
 file permissions. Require regular files and reject symlinks at managed file
 paths. Parent directories must be trusted and writable only by the operator;
 this is cooperative locking, not protection from hostile directory replacement.
-Use native Unix and Windows locks; unsupported platforms fail logging closed.
+Use native Unix and Windows locks; Windows readers holding the destination
+open can cause replacement to fail safely rather than rotate; unsupported platforms fail logging closed.
 
 Return filesystem errors. On an append failure attempt to truncate back to the
 original size; return rollback errors too. Rotation failures leave the old active

@@ -78,6 +78,7 @@ func TestEventLogLegacyTail(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
 		{"oversized", strings.Repeat("x", 100) + "\n{\"n\":1}\n{\"n\":2}\n", "{\"n\":1}\n{\"n\":2}\n"},
 		{"clipped", "{\"long\":\"" + strings.Repeat("x", 40) + "\"}\n{\"n\":2}\n", "{\"n\":2}\n"},
+		{"boundary", "{}\n{\"n\":1}\n{\"n\":2}\n{}\n", "{\"n\":1}\n{\"n\":2}\n{}\n"},
 		{"incomplete", "{\"n\":1}\n{\"n\":2}\npartial", "{\"n\":2}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,5 +250,45 @@ func TestEventLogLockContention(t *testing.T) {
 	}
 	if err := AppendEvent(path, Event{}); err != nil {
 		t.Fatalf("lock not released: %v", err)
+	}
+}
+
+func TestEventLogIncompleteTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte("{\"n\":1}\n{\"partial\":"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendEventRecord(path, []byte("{\"n\":2}\n"), EventLogMaxBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(readEventFile(t, path+".1")); got != "{\"n\":1}\n" {
+		t.Fatalf("archive %q", got)
+	}
+	if got := string(readEventFile(t, path)); got != "{\"n\":2}\n" {
+		t.Fatalf("active %q", got)
+	}
+}
+
+func TestEventLogRepairsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permissions")
+	}
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	for _, p := range []string{path, path + ".lock"} {
+		if err := os.WriteFile(p, nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := AppendEvent(path, Event{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, path + ".lock"} {
+		info, err := os.Stat(p)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("mode %s: %v %v", p, info, err)
+		}
 	}
 }
