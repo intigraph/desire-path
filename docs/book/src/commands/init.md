@@ -24,3 +24,16 @@ See [Using agents](../integrations/index.md) for the complete hook list and
 
 Use `dp init --help` to inspect the installed version's flags. `--track-all` and
 `--claude-code` are not flags in v0.4.0. Ingestion already captures both outcomes.
+
+Signpost logs are bounded to a 4 MiB active file plus one previous generation
+at `<log>.1`. Records larger than 64 KiB are rejected; retained records are never
+split. Writers use a private persistent `<log>.lock` file and a nonblocking OS
+lock. Contention or filesystem errors skip the receipt without changing hook
+output. Do not remove the lock file while writers run. New directories use 0700;
+managed files use 0600. Keep the parent directory trusted.
+
+The evidence command continues to read only the bounded active-file tail.
+For offline analysis across rotation, snapshot both files while writers are
+stopped and read `.1` before the active log. Older history expires; coverage
+reports must disclose this retention limit. See the
+[rotation design](../../../plans/011-bounded-signpost-log.md) for failure behavior.
