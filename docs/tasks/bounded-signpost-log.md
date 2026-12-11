@@ -6,3 +6,7 @@
   failures, and compatibility with the bounded evidence reader.
 - Draft source checkpoint published after focused validation. Repository-wide
   validation and independent review remain separate from deployment.
+
+- PR repair: refreshed source witnesses for the signpost implementation and
+  development instructions after reviewing their existing knowledge summaries.
+  The repository knowledge check previously rejected the changed source files.
