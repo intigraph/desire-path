@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.2](https://github.com/intigraph/desire-path/compare/v0.14.1...v0.14.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **hooks:** read claude ingest evidence from the timestamp index ([#79](https://github.com/intigraph/desire-path/issues/79)) ([a0b1b40](https://github.com/intigraph/desire-path/commit/a0b1b40c915c24eccf2af29d0c3add09b8bd3ed5))
+
 ## [0.14.1](https://github.com/intigraph/desire-path/compare/v0.14.0...v0.14.1) (2026-12-05)
 
 
