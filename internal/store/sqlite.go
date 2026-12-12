@@ -4,10 +4,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 // SQLiteStore implements Store using a local SQLite database.
 type SQLiteStore struct {
@@ -131,6 +133,12 @@ func (s *SQLiteStore) migrate() error {
 
 	if ver < 7 {
 		if err := s.migrateV7(); err != nil {
+			return err
+		}
+	}
+
+	if ver < 8 {
+		if err := s.migrateV8(); err != nil {
 			return err
 		}
 	}
@@ -278,9 +286,32 @@ func (s *SQLiteStore) migrateV6() error {
 	return nil
 }
 
+// migrateV8 keeps the recovering call's input next to the failure it
+// recovered, so argument-value corrections can be counted.
+func (s *SQLiteStore) migrateV8() error {
+	stmts := []string{
+		`ALTER TABLE recoveries ADD COLUMN tool_input TEXT`,
+		`ALTER TABLE recoveries ADD COLUMN changed_keys TEXT`,
+		`ALTER TABLE recoveries ADD COLUMN category TEXT`,
+		`CREATE INDEX IF NOT EXISTS idx_recoveries_category ON recoveries(category)`,
+		`UPDATE schema_version SET version = 8`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate v8: %w", err)
+		}
+	}
+	return nil
+}
+
 // DetectAndRecordRecovery checks if a successful invocation represents a recovery
 // from a previous failure pattern. If the tool had recent desires (failures) but
 // this invocation succeeded, record a recovery event.
+//
+// The recovery keeps inv.ToolInput as given (the same input a failed call's
+// desire keeps) and the keys whose values differ from the failed call. When
+// both inputs are objects with the same keys and only values changed, the
+// recovery and an uncategorized failed desire are categorized wrong-argument.
 func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Invocation) error {
 	if inv.IsError {
 		return nil // Only successes can be recoveries
@@ -288,10 +319,11 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 
 	// Check if this tool had any recent desires (failures) in the last 7 days
 	var desireID string
+	var failedInput sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id FROM desires WHERE tool_name = ? AND timestamp > datetime(?, '-7 days') ORDER BY timestamp DESC LIMIT 1`,
+		`SELECT id, tool_input FROM desires WHERE tool_name = ? AND timestamp > datetime(?, '-7 days') ORDER BY timestamp DESC LIMIT 1`,
 		inv.ToolName, inv.Timestamp.UTC().Format(time.RFC3339Nano),
-	).Scan(&desireID)
+	).Scan(&desireID, &failedInput)
 	if err != nil {
 		return nil // No recent failures — not a recovery
 	}
@@ -306,21 +338,91 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 		return nil // Already recorded recovery for this failure window
 	}
 
-	// Record the recovery
+	changed, valuesOnly := ArgumentDiff(json.RawMessage(failedInput.String), inv.ToolInput)
+	var category, changedKeys, toolInput any
+	if valuesOnly {
+		category = model.CategoryWrongArgument
+	}
+	if changed != nil {
+		b, _ := json.Marshal(changed) // []string cannot fail
+		changedKeys = string(b)
+	}
+	if len(inv.ToolInput) > 0 {
+		toolInput = string(inv.ToolInput)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin recovery: %w", err)
+	}
+	defer tx.Rollback()
+
 	id := inv.ID + "-recovery"
-	_, err = s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO recoveries (id, tool_name, desire_id, timestamp) VALUES (?, ?, ?, ?)`,
-		id, inv.ToolName, desireID, inv.Timestamp.UTC().Format(time.RFC3339Nano),
+	_, err = tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO recoveries (id, tool_name, desire_id, timestamp, tool_input, changed_keys, category) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, inv.ToolName, desireID, inv.Timestamp.UTC().Format(time.RFC3339Nano), toolInput, changedKeys, category,
 	)
 	if err != nil {
 		return fmt.Errorf("insert recovery: %w", err)
 	}
-	return nil
+	if valuesOnly {
+		// Never overwrite a category the failure was already given.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE desires SET category = ? WHERE id = ? AND (category IS NULL OR category = '')`,
+			model.CategoryWrongArgument, desireID,
+		); err != nil {
+			return fmt.Errorf("categorize recovered desire: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ArgumentDiff compares a failed call's input with the input of the call that
+// recovered it. changed lists, sorted, every top-level key whose value differs
+// or that is present in only one input; it is nil when either input is not a
+// JSON object. valuesOnly reports that both are objects with the same key set
+// and at least one value differs: the wrong-argument case.
+func ArgumentDiff(failed, recovered json.RawMessage) (changed []string, valuesOnly bool) {
+	var a, b map[string]json.RawMessage
+	if json.Unmarshal(failed, &a) != nil || json.Unmarshal(recovered, &b) != nil || a == nil || b == nil {
+		return nil, false
+	}
+	changed = []string{}
+	sameKeys := len(a) == len(b)
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok {
+			sameKeys = false
+			changed = append(changed, k)
+			continue
+		}
+		if !jsonEqual(av, bv) {
+			changed = append(changed, k)
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			sameKeys = false
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	return changed, sameKeys && len(changed) > 0
+}
+
+// jsonEqual compares two JSON values semantically (whitespace and object key
+// order do not matter).
+func jsonEqual(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 // ListRecoveries returns recovery events matching the filter options.
 func (s *SQLiteStore) ListRecoveries(ctx context.Context, since time.Time, limit int) ([]model.Recovery, error) {
-	query := "SELECT id, tool_name, desire_id, timestamp FROM recoveries WHERE 1=1"
+	query := "SELECT id, tool_name, desire_id, timestamp, tool_input, changed_keys, category FROM recoveries WHERE 1=1"
 	var args []any
 	if !since.IsZero() {
 		query += " AND timestamp >= ?"
@@ -341,10 +443,19 @@ func (s *SQLiteStore) ListRecoveries(ctx context.Context, since time.Time, limit
 	for rows.Next() {
 		var r model.Recovery
 		var ts string
-		if err := rows.Scan(&r.ID, &r.ToolName, &r.DesireID, &ts); err != nil {
+		var desireID, toolInput, changedKeys, category sql.NullString
+		if err := rows.Scan(&r.ID, &r.ToolName, &desireID, &ts, &toolInput, &changedKeys, &category); err != nil {
 			return nil, fmt.Errorf("scan recovery: %w", err)
 		}
+		r.DesireID = desireID.String
 		r.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
+		if toolInput.Valid && toolInput.String != "" {
+			r.ToolInput = json.RawMessage(toolInput.String)
+		}
+		if changedKeys.Valid && changedKeys.String != "" {
+			_ = json.Unmarshal([]byte(changedKeys.String), &r.ChangedKeys)
+		}
+		r.Category = category.String
 		results = append(results, r)
 	}
 	return results, rows.Err()

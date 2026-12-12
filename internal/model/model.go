@@ -23,6 +23,10 @@ const (
 	CategoryMissingCommand = "missing-command"
 	CategoryRejectedCall   = "rejected-call"
 	CategoryAccessRequest  = "access-request"
+
+	// CategoryWrongArgument is derived, never producer-supplied: the call that
+	// recovered a failure used the same argument keys with different values.
+	CategoryWrongArgument = "wrong-argument"
 )
 
 // ValidDesireCategory keeps producer-supplied categories finite.
@@ -97,6 +101,9 @@ type Invocation struct {
 	TurnID       string          `json:"turn_id,omitempty"`
 	TurnSequence int             `json:"turn_sequence"`
 	TurnLength   int             `json:"turn_length"`
+	// ToolInput is carried for recovery detection only; the invocations
+	// table does not persist it.
+	ToolInput json.RawMessage `json:"tool_input,omitempty"`
 }
 
 // Recovery represents a detected recovery event — when a previously-failing
@@ -106,6 +113,13 @@ type Recovery struct {
 	ToolName  string    `json:"tool_name"`
 	DesireID  string    `json:"desire_id"`
 	Timestamp time.Time `json:"timestamp"`
+	// ToolInput is the recovering call's input, kept as failed inputs are.
+	ToolInput json.RawMessage `json:"tool_input,omitempty"`
+	// ChangedKeys lists the argument keys whose values differ from the
+	// failed call, including keys present in only one of the two.
+	ChangedKeys []string `json:"changed_keys,omitempty"`
+	// Category is CategoryWrongArgument when only argument values changed.
+	Category string `json:"category,omitempty"`
 }
 
 // RecoveryStat holds aggregated recovery counts per tool.

@@ -83,7 +83,9 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 
 	// Detect recovery: successful invocation for a tool that previously failed
 	if !inv.IsError && fields.Category == "" && len(idioms) == 0 {
-		_ = s.DetectAndRecordRecovery(ctx, inv) // best-effort
+		rec := inv
+		rec.ToolInput = fields.ToolInput        // same input a failed call's desire keeps
+		_ = s.DetectAndRecordRecovery(ctx, rec) // best-effort
 	}
 
 	if inv.IsError || fields.Category != "" || len(idioms) > 0 {
