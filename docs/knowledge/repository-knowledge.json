@@ -57,7 +57,7 @@
       "source": "internal/signpost/signpost.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fsignpost%2Fsignpost.go",
       "summary": "Optional signposting uses a configured Bobbin search endpoint, scoped result pointers and explicit payload budgets. This integration is separate from local recording.",
-      "source_sha256": "3e65591d26b0137413b333338ac3c83e5d8383ff9cc36906b2b4a5f1ff9377eb",
+      "source_sha256": "63ff4273a18da68998d6f5383ef4c8400aafba0601c6374e811f3dddefdbd36a",
       "properties": {
         "interfaceKind": "REST",
         "publicName": "Optional Bobbin search integration"
@@ -71,7 +71,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Keep dependencies minimal, use the standard testing package with table-driven cases, and use pure-Go SQLite to preserve builds without CGo.",
-      "source_sha256": "7e2981504513b5852e3f268dbc2aaf24ef79efb94198364af6609f1dee85debb",
+      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
       "type": "DecisionRecord",
       "properties": {
         "status": "active",
@@ -104,7 +104,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Use the source development instructions for package layout, source plugins, dependency policy and tests.",
-      "source_sha256": "7e2981504513b5852e3f268dbc2aaf24ef79efb94198364af6609f1dee85debb",
+      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
       "properties": {
         "startHereOrder": 3
       }

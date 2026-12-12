@@ -622,27 +622,6 @@ func get(ctx context.Context, client *http.Client, target string) ([]byte, error
 	return buf.Bytes(), nil
 }
 
-// AppendEvent appends one evaluation record without affecting hook output.
-func AppendEvent(path string, event Event) error {
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	b, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	return err
-}
-
 func shellFields(command string) []string {
 	var fields []string
 	var b strings.Builder

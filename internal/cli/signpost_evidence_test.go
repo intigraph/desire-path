@@ -135,3 +135,22 @@ func TestBundleLogIsIdenticalWithClaudeOverrideAndWithoutCodexOverride(t *testin
 		}
 	}
 }
+
+func TestSignpostEvidenceAfterRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	old := []byte("{\"timestamp\":\"2026-11-27T10:00:00Z\"}\n")
+	raw := strings.Repeat(string(old), signpost.EventLogMaxBytes/len(old))
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	if err := signpost.AppendEvent(path, signpost.Event{Timestamp: stamp}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := signpostEvidenceTime(path); err != nil || got != stamp.Unix() {
+		t.Fatalf("receipt=%d err=%v", got, err)
+	}
+	if got, err := signpostEvidenceTime(path + ".1"); err != nil || got != 1795773600 {
+		t.Fatalf("archive receipt=%d err=%v", got, err)
+	}
+}

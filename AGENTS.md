@@ -322,3 +322,13 @@ Cross-platform releases are configured via `.goreleaser.yml` (linux, darwin, win
 `TestPrimeGeneratedCopiesCurrent` enforces equality in the existing unit-test CI.
 Prime uses a separate read-only bounded path: local file metadata, or one remote
 statistics GET. It must never initialize SQLite, migrate config, or install hooks.
+
+### Signpost event retention
+
+`signpost.AppendEvent` caps the active JSONL log at 4 MiB and retains one `.1`
+generation. A persistent `.lock` file serializes cooperating processes using
+nonblocking native OS locks. Do not unlink it while writers run. Managed files
+are private; parent directories must be trusted. Records over 64 KiB are rejected.
+The bounded evidence reader uses the active file; offline coverage spanning
+rotation needs a quiescent snapshot of both generations and must disclose finite
+retention. The Windows lock uses the existing `golang.org/x/sys` module directly.
