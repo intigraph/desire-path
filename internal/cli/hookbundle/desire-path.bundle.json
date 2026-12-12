@@ -15,7 +15,7 @@
     "claude"
    ],
    "evidence": {
-    "command": "python3 -c 'import sqlite3,os,datetime as d\nc=sqlite3.connect('\"'\"'file:'\"'\"'+os.path.expanduser('\"'\"'~/.dp/desires.db'\"'\"')+'\"'\"'?mode=ro'\"'\"',uri=True)\nt=c.execute(\"select max(timestamp) from invocations where source='\"'\"'claude-code'\"'\"'\").fetchone()[0]\nprint(int(d.datetime.fromisoformat(t[:19]).replace(tzinfo=d.timezone.utc).timestamp()))\n'",
+    "command": "python3 -c 'import sqlite3,os,datetime as d\nc=sqlite3.connect('\"'\"'file:'\"'\"'+os.path.expanduser('\"'\"'~/.dp/desires.db'\"'\"')+'\"'\"'?mode=ro'\"'\"',uri=True)\nt=c.execute(\"select timestamp from invocations where +source='\"'\"'claude-code'\"'\"' order by timestamp desc limit 1\").fetchone()[0]\nprint(int(d.datetime.fromisoformat(t[:19]).replace(tzinfo=d.timezone.utc).timestamp()))\n'",
     "max_age_seconds": 900
    }
   },
