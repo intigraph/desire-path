@@ -114,6 +114,7 @@ class Knowledge(unittest.TestCase):
     def test_source_bound_nonempty_content(self):
         text = self.render()
         self.assertIn("2592000", text)
+        self.assertIn("https://github.com/intigraph/desire-path/blob/" + "1" * 40 + "/", text)
         self.assertIn("reviewAfter", text)
         self.assertIn("glossaryTerm> <https://scbrown.github.io/quechua/ns#Tool>", text)
         self.assertIn('knowledgeKind> "idea"', text)
