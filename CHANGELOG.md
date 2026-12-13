@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.3](https://github.com/intigraph/desire-path/compare/v0.14.2...v0.14.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **release:** bind repository pendant publication and verification to intigraph ([03408f5](https://github.com/intigraph/desire-path/commit/03408f5189fd6b25be47f005df7042f4e97fd939))
+* **release:** bind repository pendant publication and verification to intigraph ([e87354a](https://github.com/intigraph/desire-path/commit/e87354a3b97bbffe5243f13def7dbe3aea0ca5c8))
+
 ## [0.14.2](https://github.com/intigraph/desire-path/compare/v0.14.1...v0.14.2) (2026-12-12)
 
 
