@@ -17,7 +17,7 @@ import tempfile
 # Release source must stay clean when modules load.
 sys.dont_write_bytecode = True
 
-REPOSITORY = "scbrown/desire-path"
+REPOSITORY = "intigraph/desire-path"
 MEMBERS = {"export.nt", "export.ttl", "payload.nq", "manifest.json", "manifest.ttl", "shapes.ttl", "queries.ttl"}
 
 
