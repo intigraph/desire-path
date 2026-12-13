@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.4](https://github.com/intigraph/desire-path/compare/v0.14.3...v0.14.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* **pendant:** publish no aliases and no operational directive ([388076e](https://github.com/intigraph/desire-path/commit/388076ea88b33c5f600d23180a5081fd9349499f))
+* **pendant:** publish no aliases and no operational directive ([49af178](https://github.com/intigraph/desire-path/commit/49af1780dbbac987ac7a2198e4d94c7a3f9d7869))
+
 ## [0.14.3](https://github.com/intigraph/desire-path/compare/v0.14.2...v0.14.3) (2026-12-13)
 
 
