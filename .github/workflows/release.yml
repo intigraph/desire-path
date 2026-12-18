@@ -191,3 +191,35 @@ jobs:
             exit 0
           fi
           echo "Notified scbrown/homebrew-tap: $REPO $TAG"
+
+  notify-apt:
+    name: Notify apt
+    needs: goreleaser
+    # Tag and manual releases skip the upstream release-please job.
+    if: always() && needs.goreleaser.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Dispatch release-published to scbrown/apt
+        shell: bash
+        env:
+          APT_DISPATCH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.goreleaser.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          : "${APT_DISPATCH_TOKEN:?APT_DISPATCH_TOKEN is required to notify scbrown/apt}"
+          body="$(jq -nc --arg repo "$GITHUB_REPOSITORY" --arg tag "$RELEASE_TAG" \
+            '{event_type: "release-published", client_payload: {repo: $repo, tag: $tag}}')"
+          status="$(printf 'Authorization: Bearer %s\n' "$APT_DISPATCH_TOKEN" |
+            curl --disable --silent --show-error --max-time 30 \
+              --output /dev/null --write-out '%{http_code}' \
+              --request POST --header @- \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              --data "$body" \
+              https://api.github.com/repos/scbrown/apt/dispatches)"
+          if [[ "$status" != 204 ]]; then
+            echo "::error::scbrown/apt dispatch returned HTTP $status (expected 204)" >&2
+            exit 1
+          fi
