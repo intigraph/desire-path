@@ -157,3 +157,4 @@ make test
 - **Phase 6: Additional source plugins** — Kiro (done), Codex (done), Gemini CLI (dp-286), Cursor (dp-1i5)
 - **Phase 7: Record/ingest convergence** — COMPLETE. `dp record` is now a deprecated alias for `dp ingest`.
 - **Phase 8: Tool allowlist** — COMPLETE. `track_tools` config key filters in `dp ingest`.
+- **Recovery arguments** — COMPLETE. SQLite keeps the corrected input and changed keys for the latest preceding failure within seven days. Tool, source and session must match, including missing fields. A change in values alone yields `wrong-argument` without replacing an existing failure category.

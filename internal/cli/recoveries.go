@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -82,9 +83,9 @@ succeeding again. Use --stats for aggregated counts per tool.`,
 		}
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "TOOL\tDESIRE ID\tTIMESTAMP")
+		fmt.Fprintln(w, "TOOL\tDESIRE ID\tCATEGORY\tCHANGED KEYS\tTIMESTAMP")
 		for _, r := range recoveries {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", r.ToolName, r.DesireID, r.Timestamp.Format(time.RFC3339))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ToolName, r.DesireID, r.Category, strings.Join(r.ChangedKeys, ","), r.Timestamp.Format(time.RFC3339))
 		}
 		return w.Flush()
 	},
