@@ -24,8 +24,6 @@ func TestIngestRecoveryKeepsCorrectedInput(t *testing.T) {
 	if _, err := IngestFields(ctx, s, &source.Fields{ToolName: "Read", ToolInput: failed, Error: "File does not exist."}, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// Recovery lookup compares stored timestamp strings; keep the success clearly later.
-	time.Sleep(1100 * time.Millisecond)
 	if _, err := IngestFields(ctx, s, &source.Fields{ToolName: "Read", ToolInput: fixed}, "test"); err != nil {
 		t.Fatal(err)
 	}

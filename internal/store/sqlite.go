@@ -2,10 +2,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -296,10 +299,18 @@ func (s *SQLiteStore) migrateV8() error {
 		`CREATE INDEX IF NOT EXISTS idx_recoveries_category ON recoveries(category)`,
 		`UPDATE schema_version SET version = 8`,
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin v8 migration: %w", err)
+	}
+	defer tx.Rollback()
 	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
+		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate v8: %w", err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit v8 migration: %w", err)
 	}
 	return nil
 }
@@ -317,25 +328,30 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 		return nil // Only successes can be recoveries
 	}
 
-	// Check if this tool had any recent desires (failures) in the last 7 days
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin recovery: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Stored timestamps are UTC RFC3339Nano. Strip Z so a whole second
+	// sorts before its fractional successors, preserving nanosecond precision.
+	end := inv.Timestamp.UTC()
+	const layout = "2006-01-02T15:04:05.999999999"
 	var desireID string
 	var failedInput sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, tool_input FROM desires WHERE tool_name = ? AND timestamp > datetime(?, '-7 days') ORDER BY timestamp DESC LIMIT 1`,
-		inv.ToolName, inv.Timestamp.UTC().Format(time.RFC3339Nano),
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, tool_input FROM desires
+   WHERE tool_name = ? AND coalesce(source, '') = ? AND coalesce(session_id, '') = ?
+     AND rtrim(timestamp, 'Z') > ? AND rtrim(timestamp, 'Z') < ?
+   ORDER BY rtrim(timestamp, 'Z') DESC, rowid DESC LIMIT 1`,
+		inv.ToolName, inv.Source, inv.InstanceID, end.Add(-7*24*time.Hour).Format(layout), end.Format(layout),
 	).Scan(&desireID, &failedInput)
-	if err != nil {
-		return nil // No recent failures — not a recovery
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-
-	// Check we haven't already recorded a recovery for this tool since the last failure
-	var existingCount int
-	err = s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM recoveries WHERE tool_name = ? AND timestamp > (SELECT MAX(timestamp) FROM desires WHERE tool_name = ?)`,
-		inv.ToolName, inv.ToolName,
-	).Scan(&existingCount)
-	if err == nil && existingCount > 0 {
-		return nil // Already recorded recovery for this failure window
+	if err != nil {
+		return fmt.Errorf("find preceding failure: %w", err)
 	}
 
 	changed, valuesOnly := ArgumentDiff(json.RawMessage(failedInput.String), inv.ToolInput)
@@ -351,21 +367,21 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 		toolInput = string(inv.ToolInput)
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin recovery: %w", err)
-	}
-	defer tx.Rollback()
-
 	id := inv.ID + "-recovery"
-	_, err = tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO recoveries (id, tool_name, desire_id, timestamp, tool_input, changed_keys, category) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, inv.ToolName, desireID, inv.Timestamp.UTC().Format(time.RFC3339Nano), toolInput, changedKeys, category,
+	result, err := tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO recoveries (id, tool_name, desire_id, timestamp, tool_input, changed_keys, category)
+ SELECT ?, ?, ?, ?, ?, ?, ?
+ WHERE NOT EXISTS (SELECT 1 FROM recoveries WHERE tool_name = ? AND desire_id = ?)`,
+		id, inv.ToolName, desireID, inv.Timestamp.UTC().Format(time.RFC3339Nano), toolInput, changedKeys, category, inv.ToolName, desireID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert recovery: %w", err)
 	}
-	if valuesOnly {
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check recovery insert: %w", err)
+	}
+	if inserted > 0 && valuesOnly {
 		// Never overwrite a category the failure was already given.
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE desires SET category = ? WHERE id = ? AND (category IS NULL OR category = '')`,
@@ -413,11 +429,50 @@ func ArgumentDiff(failed, recovered json.RawMessage) (changed []string, valuesOn
 // jsonEqual compares two JSON values semantically (whitespace and object key
 // order do not matter).
 func jsonEqual(a, b json.RawMessage) bool {
-	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return string(a) == string(b)
+	decode := func(raw json.RawMessage) any {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return raw
+		} // Already validated by ArgumentDiff.
+		return normalizeNumbers(value)
 	}
-	return reflect.DeepEqual(x, y)
+	return reflect.DeepEqual(decode(a), decode(b))
+}
+
+// normalizeNumbers gives equivalent decimal spellings the same coefficient
+// and exponent without rounding IDs or expanding large powers of ten.
+func normalizeNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		mantissa, exponent, ok := strings.Cut(strings.ToLower(v.String()), "e")
+		var power big.Int
+		if ok {
+			power.SetString(exponent, 10)
+		} // Valid JSON exponent.
+		mantissa, negative := strings.CutPrefix(mantissa, "-")
+		whole, fraction, _ := strings.Cut(mantissa, ".")
+		digits := strings.TrimLeft(whole+fraction, "0")
+		if digits == "" {
+			return json.Number("0")
+		}
+		coeff := strings.TrimRight(digits, "0")
+		power.Add(&power, big.NewInt(int64(len(digits)-len(coeff)-len(fraction))))
+		if negative {
+			coeff = "-" + coeff
+		}
+		return json.Number(coeff + "e" + power.String())
+	case []any:
+		for i, x := range v {
+			v[i] = normalizeNumbers(x)
+		}
+	case map[string]any:
+		for k, x := range v {
+			v[k] = normalizeNumbers(x)
+		}
+	}
+	return value
 }
 
 // ListRecoveries returns recovery events matching the filter options.
