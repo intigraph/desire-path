@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/intigraph/desire-path/compare/v0.14.4...v0.15.0) (2026-12-20)
+
+
+### Features
+
+* **recoveries:** keep corrected arguments and derive wrong-argument ([#80](https://github.com/intigraph/desire-path/issues/80)) ([bacf0b5](https://github.com/intigraph/desire-path/commit/bacf0b5f13c6d5578ce000cff624bc0b7f19af8c))
+
 ## [0.14.4](https://github.com/intigraph/desire-path/compare/v0.14.3...v0.14.4) (2026-12-13)
 
 
