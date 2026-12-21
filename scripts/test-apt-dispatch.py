@@ -28,7 +28,7 @@ class AptDispatch(unittest.TestCase):
 
     def test_dispatch(self):
         for token, code, transport, success in [
-            ("", 204, 0, False),
+            ("", 204, 0, True),
             (LEAK_MARKER, 204, 0, True),
             (LEAK_MARKER, 204, 28, False),
             (LEAK_MARKER, 200, 0, False),
@@ -58,8 +58,10 @@ exit "$TRANSPORT"
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 if not token:
                     self.assertFalse((root / "args").exists())
-                    self.assertIn("APT_DISPATCH_TOKEN", result.stderr)
+                    self.assertIn("::warning::APT_DISPATCH_TOKEN", result.stdout)
+                    self.assertIn("scheduled", result.stdout)
                     continue
+                self.assertNotIn("::warning::", result.stdout + result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertNotIn(LEAK_MARKER, " ".join(args))
                 self.assertEqual((root / "headers").read_text(), f"Authorization: Bearer {LEAK_MARKER}\n")
