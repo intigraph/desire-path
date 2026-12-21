@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/intigraph/desire-path/compare/v0.15.1...v0.15.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** warn and skip apt dispatch when the token is missing ([#89](https://github.com/intigraph/desire-path/issues/89)) ([86cdcfb](https://github.com/intigraph/desire-path/commit/86cdcfb79a82747c0ab4caba37195bcd0401dada))
+
 ## [0.15.1](https://github.com/intigraph/desire-path/compare/v0.15.0...v0.15.1) (2026-12-21)
 
 
