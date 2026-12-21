@@ -208,7 +208,10 @@ jobs:
           RELEASE_TAG: ${{ needs.goreleaser.outputs.release_tag }}
         run: |
           set -euo pipefail
-          : "${APT_DISPATCH_TOKEN:?APT_DISPATCH_TOKEN is required to notify scbrown/apt}"
+          if [[ -z "${APT_DISPATCH_TOKEN:-}" ]]; then
+            echo "::warning::APT_DISPATCH_TOKEN is missing. Skipping dispatch to scbrown/apt. Its scheduled update will pick up the release."
+            exit 0
+          fi
           body="$(jq -nc --arg repo "$GITHUB_REPOSITORY" --arg tag "$RELEASE_TAG" \
             '{event_type: "release-published", client_payload: {repo: $repo, tag: $tag}}')"
           status="$(printf 'Authorization: Bearer %s\n' "$APT_DISPATCH_TOKEN" |
