@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/intigraph/desire-path/compare/v0.15.0...v0.15.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** notify scbrown/apt after GoReleaser publishes ([#86](https://github.com/intigraph/desire-path/issues/86)) ([a7009e8](https://github.com/intigraph/desire-path/commit/a7009e8f8267e701a09098cd605062c035af614b))
+
 ## [0.15.0](https://github.com/intigraph/desire-path/compare/v0.14.4...v0.15.0) (2026-12-20)
 
 
