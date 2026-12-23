@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.3](https://github.com/intigraph/desire-path/compare/v0.15.2...v0.15.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ingest:** stop scanning the whole history on every tool call ([a2d64ca](https://github.com/intigraph/desire-path/commit/a2d64cad6f4d56336c4692b93fac3f0e979d7a7b))
+* **ingest:** stop scanning the whole history on every tool call ([8c1165e](https://github.com/intigraph/desire-path/commit/8c1165eecc3099f2132d17a47c46cfc27f78146d))
+
 ## [0.15.2](https://github.com/intigraph/desire-path/compare/v0.15.1...v0.15.2) (2026-12-21)
 
 
