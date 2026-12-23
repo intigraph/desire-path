@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -179,7 +180,7 @@ func toInvocation(f *source.Fields, sourceName string) (model.Invocation, error)
 	return inv, nil
 }
 
-// enrichTurnContext parses the transcript (if available) to populate turn
+// enrichTurnContext reads what is new in the transcript (if available) to populate turn
 // fields on the invocation. It matches the current tool_use_id within the
 // transcript to determine which turn this invocation belongs to.
 //
@@ -193,27 +194,17 @@ func enrichTurnContext(inv *model.Invocation, fields *source.Fields) {
 		return
 	}
 
-	f, err := os.Open(transcriptPath)
-	if err != nil {
-		return // transcript not accessible, skip enrichment
+	cursorDir := ""
+	if cache, err := os.UserCacheDir(); err == nil {
+		cursorDir = filepath.Join(cache, "desire-path", "transcripts")
 	}
-	defer f.Close()
-
-	turns, err := transcript.Parse(f)
-	if err != nil {
-		return // parse error, skip enrichment
+	pos, found, err := transcript.Locate(transcriptPath, toolUseID, cursorDir)
+	if err != nil || !found {
+		return // not readable or not there: leave the turn fields empty
 	}
-
-	for _, turn := range turns {
-		for _, step := range turn.Steps {
-			if step.ToolUseID == toolUseID {
-				inv.TurnID = fmt.Sprintf("%s:%d", turn.SessionID, turn.Index)
-				inv.TurnSequence = step.Sequence
-				inv.TurnLength = len(turn.Steps)
-				return
-			}
-		}
-	}
+	inv.TurnID = fmt.Sprintf("%s:%d", pos.SessionID, pos.Turn)
+	inv.TurnSequence = pos.Sequence
+	inv.TurnLength = pos.Length
 }
 
 // extraString extracts a string value from the Extra map, unquoting the JSON.

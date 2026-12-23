@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 		panic("cannot create an isolated HOME for the test package: " + err.Error())
 	}
 	defer os.RemoveAll(home)
-	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
 		if err := os.Setenv(key, filepath.Join(home, key)); err != nil {
 			panic("cannot isolate " + key + ": " + err.Error())
 		}

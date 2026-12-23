@@ -113,6 +113,7 @@ func (e *dpEnv) run(stdin []byte, args ...string) (stdout, stderr string, err er
 	cmd.Env = append(os.Environ(),
 		"HOME="+e.home,
 		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
+		"XDG_CACHE_HOME="+filepath.Join(e.home, ".cache"),
 	)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
