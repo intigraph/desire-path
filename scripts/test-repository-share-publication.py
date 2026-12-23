@@ -119,7 +119,7 @@ class Publication(unittest.TestCase):
 
         source = self.root / "clean-source"
         source.mkdir()
-        for name in ("verify-repository-share.py", "publish_repository_share.py"):
+        for name in ("verify-repository-share.py", "publish_repository_share.py", "release_forge.py"):
             shutil.copyfile(ROOT / name, source / name)
         # Isolated startup ignores inherited Python environment workarounds.
         result = subprocess.run(
@@ -223,6 +223,64 @@ class Publication(unittest.TestCase):
         for args in calls:
             self.assertEqual(args[args.index("--repo") + 1], "intigraph/desire-path")
         self.assertEqual(pauses, [30])
+
+
+class ReleaseForge(unittest.TestCase):
+    """Supported forges keep their exact commands; others refuse before any call."""
+
+    def test_github_commands(self):
+        calls = []
+        releases = publisher.release_forge.releases("github", "o/r", lambda args: calls.append(args) or "ran")
+        self.assertEqual(releases.view_assets("v1.2.3"), "ran")
+        self.assertEqual(releases.upload("v1.2.3", ["a", "b"]), "ran")
+        self.assertEqual(releases.download("v1.2.3", "dir", ["a", "b"]), "ran")
+        prefix = ["gh", "release"]
+        self.assertEqual(calls, [
+            [*prefix, "view", "v1.2.3", "--repo", "o/r", "--json", "assets"],
+            [*prefix, "upload", "v1.2.3", "--repo", "o/r", "a", "b"],
+            [*prefix, "download", "v1.2.3", "--repo", "o/r", "--dir", "dir", "--pattern", "a", "--pattern", "b"],
+        ])
+
+    def test_unsupported_forges_refuse_before_any_command(self):
+        def reached(*args, **kwargs):
+            raise AssertionError("command reached")
+
+        with tempfile.TemporaryDirectory() as temp:
+            hold, output = Path(temp) / "hold", Path(temp) / "output"
+            for forge in ("forgejo", "gitlab", "GitHub", ""):
+                with (
+                    self.subTest(forge=forge),
+                    patch.dict(os.environ, {"QUIPU_SHARE_HOLD_FILE": str(hold)}),
+                    patch.object(publisher, "FORGE", forge),
+                    patch.object(publisher, "command", reached),
+                    patch.object(verifier.publisher, "FORGE", forge),
+                ):
+                    with self.assertRaisesRegex(ValueError, "not supported on forge"):
+                        publisher.publish("v1.2.3", "1" * 40, output)
+                    with self.assertRaisesRegex(ValueError, "not supported on forge"):
+                        verifier.wait("v1.2.3", "1" * 40, attempts=1, run=reached)
+                    self.assertFalse(output.exists())
+
+    def test_verifier_downloads_exact_assets_with_a_bounded_read(self):
+        calls = []
+
+        class Result:
+            returncode = 1
+
+        def run(args, **kwargs):
+            calls.append((args, kwargs))
+            return Result()
+
+        with self.assertRaisesRegex(ValueError, "exit=1"):
+            verifier.wait("v1.2.3", "1" * 40, attempts=1, run=run)
+        ((args, kwargs),) = calls
+        stem = "desire-path-v1.2.3-repository.pendant.tar.gz"
+        folder = args[args.index("--dir") + 1]
+        self.assertEqual(args, [
+            "gh", "release", "download", "v1.2.3", "--repo", "intigraph/desire-path", "--dir", folder,
+            "--pattern", stem, "--pattern", stem + ".sha256", "--pattern", stem + ".provenance.json",
+        ])
+        self.assertEqual(kwargs, {"capture_output": True, "text": True, "timeout": 45})
 
 
 class PendantAdmission(unittest.TestCase):
