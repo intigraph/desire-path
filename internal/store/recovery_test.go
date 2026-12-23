@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,5 +228,57 @@ func TestMigrateV8RollbackAndRetry(t *testing.T) {
 	}
 	if err := s.db.QueryRow("SELECT version FROM schema_version").Scan(&version); err != nil || version != 8 {
 		t.Fatalf("retry version %d, %v", version, err)
+	}
+}
+
+// The lookup must read only its own window, not every failure ever stored.
+func TestPrecedingFailureLookupUsesTheTimestampIndex(t *testing.T) {
+	s := newTestStore(t)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+precedingFailureSQL, "", "", "", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if len(plan) == 0 || !strings.Contains(plan[0], "idx_desires_timestamp (timestamp>?)") {
+		t.Errorf("plan %q does not start from the timestamp index", plan)
+	}
+}
+
+func TestRecoveryWindowEdgesAreExact(t *testing.T) {
+	ctx := context.Background()
+	for _, fraction := range []time.Duration{0, 500 * time.Millisecond} {
+		now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC).Add(fraction)
+		for name, tc := range map[string]struct {
+			age  time.Duration
+			want int
+		}{
+			"just inside":     {7*24*time.Hour - time.Nanosecond, 1},
+			"exactly on edge": {7 * 24 * time.Hour, 0},
+			"just outside":    {7*24*time.Hour + time.Nanosecond, 0},
+		} {
+			s := newTestStore(t)
+			if err := s.RecordDesire(ctx, model.Desire{ID: "d", ToolName: "Bash", Error: "no", Source: "x", SessionID: "s", Timestamp: now.Add(-tc.age)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DetectAndRecordRecovery(ctx, model.Invocation{ID: "i", ToolName: "Bash", Source: "x", InstanceID: "s", Timestamp: now}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.ListRecoveries(ctx, time.Time{}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.want {
+				t.Errorf("%s (+%v): %d recoveries, want %d", name, fraction, len(got), tc.want)
+			}
+		}
 	}
 }

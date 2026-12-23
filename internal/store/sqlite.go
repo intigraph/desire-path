@@ -315,6 +315,15 @@ func (s *SQLiteStore) migrateV8() error {
 	return nil
 }
 
+// precedingFailureSQL finds the newest matching failure in a time window. It starts
+// from the timestamp index, so only the window's failures are read. The first bound
+// is a whole second, a prefix of any stored time it admits; the exact bounds follow.
+// "+" keeps SQLite off the tool_name index, which holds every failure of a common tool.
+const precedingFailureSQL = `SELECT id, tool_input FROM desires
+   WHERE timestamp >= ? AND +tool_name = ? AND coalesce(source, '') = ? AND coalesce(session_id, '') = ?
+     AND rtrim(timestamp, 'Z') > ? AND rtrim(timestamp, 'Z') < ?
+   ORDER BY rtrim(timestamp, 'Z') DESC, rowid DESC LIMIT 1`
+
 // DetectAndRecordRecovery checks if a successful invocation represents a recovery
 // from a previous failure pattern. If the tool had recent desires (failures) but
 // this invocation succeeded, record a recovery event.
@@ -337,15 +346,12 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 	// Stored timestamps are UTC RFC3339Nano. Strip Z so a whole second
 	// sorts before its fractional successors, preserving nanosecond precision.
 	end := inv.Timestamp.UTC()
+	start := end.Add(-7 * 24 * time.Hour)
 	const layout = "2006-01-02T15:04:05.999999999"
 	var desireID string
 	var failedInput sql.NullString
-	err = tx.QueryRowContext(ctx,
-		`SELECT id, tool_input FROM desires
-   WHERE tool_name = ? AND coalesce(source, '') = ? AND coalesce(session_id, '') = ?
-     AND rtrim(timestamp, 'Z') > ? AND rtrim(timestamp, 'Z') < ?
-   ORDER BY rtrim(timestamp, 'Z') DESC, rowid DESC LIMIT 1`,
-		inv.ToolName, inv.Source, inv.InstanceID, end.Add(-7*24*time.Hour).Format(layout), end.Format(layout),
+	err = tx.QueryRowContext(ctx, precedingFailureSQL,
+		start.Format("2006-01-02T15:04:05"), inv.ToolName, inv.Source, inv.InstanceID, start.Format(layout), end.Format(layout),
 	).Scan(&desireID, &failedInput)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
