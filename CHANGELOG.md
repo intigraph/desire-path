@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.5](https://github.com/intigraph/desire-path/compare/v0.15.4...v0.15.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ingest:** read only the last week of failures when looking for a recovery ([45cdcf6](https://github.com/intigraph/desire-path/commit/45cdcf69dab4f3aefc5aa78445b058848a9d4f19))
+* **ingest:** read only the last week of failures when looking for a recovery ([df55d75](https://github.com/intigraph/desire-path/commit/df55d75e5a453540966f09bd6d473a4d18984294))
+
 ## [0.15.4](https://github.com/intigraph/desire-path/compare/v0.15.3...v0.15.4) (2026-12-23)
 
 
