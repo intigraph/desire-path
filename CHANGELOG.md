@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.4](https://github.com/intigraph/desire-path/compare/v0.15.3...v0.15.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ingest:** read only new transcript lines on each tool call ([256da02](https://github.com/intigraph/desire-path/commit/256da026abf5c98af5dc3f460a5f3661686b8f06))
+* **ingest:** read only new transcript lines on each tool call ([6ed7b75](https://github.com/intigraph/desire-path/commit/6ed7b7589fc43a2137a4d1880c4e29c57c7874f7))
+
 ## [0.15.3](https://github.com/intigraph/desire-path/compare/v0.15.2...v0.15.3) (2026-12-23)
 
 
