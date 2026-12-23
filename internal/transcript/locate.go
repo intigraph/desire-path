@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -59,9 +60,17 @@ type cursor struct {
 // one small file per transcript; losing it costs one full read. An empty cursorDir
 // reads the whole transcript.
 func Locate(path, toolUseID, cursorDir string) (Position, bool, error) {
+	found, err := LocateAll(path, []string{toolUseID}, cursorDir)
+	pos, ok := found[toolUseID]
+	return pos, ok, err
+}
+
+// LocateAll is Locate for several tool calls in one read. Calls that are not in
+// the transcript are left out of the result.
+func LocateAll(path string, toolUseIDs []string, cursorDir string) (map[string]Position, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return Position{}, false, err
+		return nil, err
 	}
 	defer f.Close()
 
@@ -74,13 +83,12 @@ func Locate(path, toolUseID, cursorDir string) (Position, bool, error) {
 		_ = c.save(name, start == 0)
 	}
 	if readErr != nil {
-		return Position{}, false, readErr
+		return nil, readErr
 	}
 	if final != nil {
 		c.apply(final) // valid last line without its newline: used, not saved
 	}
-	pos, ok := c.find(toolUseID)
-	return pos, ok, nil
+	return c.find(toolUseIDs), nil
 }
 
 func cursorPath(path, dir string) string {
@@ -181,34 +189,44 @@ func (c *cursor) apply(e *event) {
 	}
 }
 
-func (c *cursor) find(toolUseID string) (Position, bool) {
+// find returns the position of each wanted tool call the marks contain.
+func (c *cursor) find(toolUseIDs []string) map[string]Position {
+	wanted := make(map[string]bool, len(toolUseIDs))
+	for _, id := range toolUseIDs {
+		wanted[id] = true
+	}
 	marks := append([]mark(nil), c.Marks...)
 	sort.SliceStable(marks, func(i, j int) bool { return marks[i].At.Before(marks[j].At) })
-	pos, found, open := Position{SessionID: c.SessionID}, false, false
-	turn, length := 0, 0
+	found := make(map[string]Position)
+	var inTurn []string // wanted calls in the open turn, which still need its length
+	turn, length, open := 0, 0, false
+	closeTurn := func() {
+		for _, id := range inTurn {
+			pos := found[id]
+			pos.Length = length
+			found[id] = pos
+		}
+		inTurn = nil
+	}
 	for _, m := range marks {
 		if m.Kind == markTool {
 			if open {
-				if !found && m.ID == toolUseID {
-					found, pos.Turn, pos.Sequence = true, turn, length
+				if _, seen := found[m.ID]; wanted[m.ID] && !seen {
+					found[m.ID] = Position{SessionID: c.SessionID, Turn: turn, Sequence: length}
+					inTurn = append(inTurn, m.ID)
 				}
 				length++
 			}
 			continue
 		}
 		if open {
-			if found {
-				break
-			}
+			closeTurn()
 			turn++
 		}
 		open, length = m.Kind == markHuman, 0
 	}
-	if !found {
-		return Position{}, false
-	}
-	pos.Length = length
-	return pos, true
+	closeTurn()
+	return found
 }
 
 // save replaces the cursor file in one step, so parallel calls never see half of
@@ -240,8 +258,14 @@ func (c *cursor) save(name string, isNew bool) error {
 func pruneCursors(dir string, before time.Time) {
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
-		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(before) {
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(before) {
+			continue
+		}
+		if info.Mode().IsRegular() {
 			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		} else if info.IsDir() && strings.HasSuffix(entry.Name(), pendingSuffix) {
+			_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
 		}
 	}
 }
