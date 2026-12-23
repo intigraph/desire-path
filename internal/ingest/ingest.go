@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/scbrown/desire-path/internal/analyze"
-	"github.com/scbrown/desire-path/internal/config"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/quipufailure"
 	"github.com/scbrown/desire-path/internal/source"
@@ -51,6 +50,9 @@ func Ingest(ctx context.Context, s store.Store, raw []byte, sourceName string) (
 // When transcript_path and tool_use_id are available in Fields.Extra, the
 // transcript is parsed to enrich the invocation with turn context (turn_id,
 // turn_sequence, turn_length).
+//
+// This runs once per tool call, so it must never read the whole store:
+// history-wide analysis such as analyze.SurfaceTurnPatternDesires stays out.
 func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string) (model.Invocation, error) {
 	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
 		return model.Invocation{}, fmt.Errorf("unknown desire category: %q", fields.Category)
@@ -99,14 +101,6 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 		if err := s.RecordDesire(ctx, d); err != nil {
 			return model.Invocation{}, fmt.Errorf("storing desire: %w", err)
 		}
-	}
-
-	// Surface recurring turn patterns as desire paths. Only trigger the
-	// (relatively expensive) pattern analysis when the current invocation
-	// belongs to a turn that exceeds the configured threshold.
-	if inv.TurnLength >= config.DefaultTurnLengthThreshold {
-		// Best-effort: surfacing failures don't block ingest.
-		analyze.SurfaceTurnPatternDesires(ctx, s, config.DefaultTurnLengthThreshold)
 	}
 
 	// Opt-in review is additive. Never replace the established source tool name,
