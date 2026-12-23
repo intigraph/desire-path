@@ -62,32 +62,17 @@ def wait(tag, revision, attempts=80, pause=time.sleep, run=subprocess.run):
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?", tag) or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("invalid release identity before lookup")
     stem = "desire-path-" + tag + "-repository.pendant.tar.gz"
+    releases = publisher.release_forge.releases(
+        publisher.FORGE,
+        publisher.REPOSITORY,
+        lambda args: run(args, capture_output=True, text=True, timeout=45),
+    )
     last_read = "not attempted"
     for number in range(attempts):
         with tempfile.TemporaryDirectory(prefix="repository-pendant-readback-") as temp:
             folder = Path(temp)
             try:
-                result = run(
-                    [
-                        "gh",
-                        "release",
-                        "download",
-                        tag,
-                        "--repo",
-                        publisher.REPOSITORY,
-                        "--dir",
-                        temp,
-                        "--pattern",
-                        stem,
-                        "--pattern",
-                        stem + ".sha256",
-                        "--pattern",
-                        stem + ".provenance.json",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=45,
-                )
+                result = releases.download(tag, temp, [stem, stem + ".sha256", stem + ".provenance.json"])
                 last_read = "exit=" + str(result.returncode)
                 if result.returncode == 0:
                     return verify(folder, tag, revision)

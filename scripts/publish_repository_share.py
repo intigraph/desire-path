@@ -17,6 +17,11 @@ import tempfile
 # Release source must stay clean when modules load.
 sys.dont_write_bytecode = True
 
+spec = importlib.util.spec_from_file_location("release_forge", Path(__file__).with_name("release_forge.py"))
+release_forge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release_forge)
+
+FORGE = "github"
 REPOSITORY = "intigraph/desire-path"
 MEMBERS = {"export.nt", "export.ttl", "payload.nq", "manifest.json", "manifest.ttl", "shapes.ttl", "queries.ttl"}
 
@@ -102,6 +107,7 @@ def publish(tag, revision, output):
         raise ValueError("unexpected DesirePath release tag")
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("invalid release revision")
+    releases = release_forge.releases(FORGE, REPOSITORY, command)
     source = Path(__file__).resolve().parents[1]
     if (
         command(["git", "-C", source, "rev-parse", "HEAD"]).strip() != revision
@@ -157,7 +163,7 @@ def publish(tag, revision, output):
         names = sorted(p.name for p in prepared.iterdir())
         if held():
             raise ValueError("publication held after preparation")
-        available = json.loads(command(["gh", "release", "view", tag, "--repo", REPOSITORY, "--json", "assets"]))
+        available = json.loads(releases.view_assets(tag))
         present = {a["name"] for a in available["assets"]} & set(names)
         if present and present != set(names):
             raise ValueError("partial publication; explicit reconciliation required")
@@ -167,22 +173,10 @@ def publish(tag, revision, output):
         if not present:
             if held():
                 raise ValueError("publication held immediately before upload")
-            command(["gh", "release", "upload", tag, "--repo", REPOSITORY, *(output / name for name in names)])
+            releases.upload(tag, [output / name for name in names])
         downloaded = private / "downloaded"
         downloaded.mkdir()
-        command(
-            [
-                "gh",
-                "release",
-                "download",
-                tag,
-                "--repo",
-                REPOSITORY,
-                "--dir",
-                downloaded,
-                *(arg for name in names for arg in ("--pattern", name)),
-            ]
-        )
+        releases.download(tag, downloaded, names)
         for name in names:
             if (downloaded / name).read_bytes() != (output / name).read_bytes():
                 raise ValueError("existing or newly published asset differs; never overwrite")
