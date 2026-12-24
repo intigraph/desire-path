@@ -124,7 +124,7 @@ explains the installed hooks and the Codex, Cursor, and Kiro source plugins.
 | Source build | Go 1.24+; no CGo required |
 | README demo | Bash-compatible shell and Python 3 |
 | Local storage | SQLite at `~/.dp/desires.db`; override with `--db` |
-| Transcript cursors | One small file per session in the user cache directory (`desire-path/transcripts`), so each call reads only new transcript lines. No message content. Safe to delete |
+| Transcript cursors | One small file per session in the user cache directory (`desire-path/transcripts`), so each call reads only new transcript lines. A `.pending` folder beside it lists calls the transcript did not contain yet; a later call in the session adds their turn. No message content. Safe to delete |
 | Hook capture | A supported agent and `dp` on its PATH |
 
 Keep tool inputs and error messages in mind when sharing [exports](https://intigraph.github.io/desire-path/commands/export.html).

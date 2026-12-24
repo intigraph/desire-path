@@ -625,7 +625,7 @@ func TestEnrichTurnContextFromTranscript(t *testing.T) {
 		Timestamp:  time.Now().UTC(),
 	}
 
-	enrichTurnContext(&inv, fields)
+	enrichTurnContext(nil, &inv, fields)
 
 	if inv.TurnID != "sess-enrich:0" {
 		t.Errorf("TurnID = %q, want %q", inv.TurnID, "sess-enrich:0")
@@ -647,7 +647,7 @@ func TestEnrichTurnContextNoTranscript(t *testing.T) {
 		ToolName: "Read",
 	}
 
-	enrichTurnContext(&inv, fields)
+	enrichTurnContext(nil, &inv, fields)
 
 	if inv.TurnID != "" {
 		t.Errorf("TurnID should be empty without transcript, got %q", inv.TurnID)
@@ -667,7 +667,7 @@ func TestEnrichTurnContextMissingFile(t *testing.T) {
 		ToolName: "Read",
 	}
 
-	enrichTurnContext(&inv, fields)
+	enrichTurnContext(nil, &inv, fields)
 
 	// Should gracefully skip.
 	if inv.TurnID != "" {
@@ -697,7 +697,7 @@ func TestEnrichTurnContextToolUseIDNotFound(t *testing.T) {
 		ToolName: "Read",
 	}
 
-	enrichTurnContext(&inv, fields)
+	enrichTurnContext(nil, &inv, fields)
 
 	if inv.TurnID != "" {
 		t.Errorf("TurnID should be empty when tool_use_id not found, got %q", inv.TurnID)

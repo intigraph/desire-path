@@ -78,11 +78,12 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 		return model.Invocation{}, err
 	}
 
-	enrichTurnContext(&inv, fields)
+	turns := enrichTurnContext(s, &inv, fields)
 
 	if err := s.RecordInvocation(ctx, inv); err != nil {
 		return model.Invocation{}, fmt.Errorf("storing invocation: %w", err)
 	}
+	turns.settle(ctx, s, inv.ID)
 
 	// Detect recovery: successful invocation for a tool that previously failed
 	if !inv.IsError && fields.Category == "" && len(idioms) == 0 {
@@ -180,31 +181,85 @@ func toInvocation(f *source.Fields, sourceName string) (model.Invocation, error)
 	return inv, nil
 }
 
+// turnFiller is a store that can add turn fields to a row it already holds.
+type turnFiller interface {
+	FillTurn(ctx context.Context, id, turnID string, sequence, length int) error
+}
+
+// turnContext is what one call learned from its transcript.
+type turnContext struct {
+	path, cursorDir, toolUseID string
+	missing                    bool // this call is not in the transcript yet
+	late                       []transcript.Pending
+	found                      map[string]transcript.Position
+}
+
 // enrichTurnContext reads what is new in the transcript (if available) to populate turn
 // fields on the invocation. It matches the current tool_use_id within the
 // transcript to determine which turn this invocation belongs to.
 //
+// The agent may write a tool call to its transcript only after the hook has
+// run. Such a row is stored without turn fields, and a later call in the
+// session fills them in (see settle).
+//
 // If transcript_path or tool_use_id are missing from Fields.Extra, or if
 // parsing fails, the invocation is left with zero-value turn fields (which
 // is fine — turn data is best-effort enrichment).
-func enrichTurnContext(inv *model.Invocation, fields *source.Fields) {
-	transcriptPath := extraString(fields.Extra, "transcript_path")
-	toolUseID := extraString(fields.Extra, "tool_use_id")
-	if transcriptPath == "" || toolUseID == "" {
-		return
+func enrichTurnContext(s store.Store, inv *model.Invocation, fields *source.Fields) turnContext {
+	t := turnContext{
+		path:      extraString(fields.Extra, "transcript_path"),
+		toolUseID: extraString(fields.Extra, "tool_use_id"),
 	}
-
-	cursorDir := ""
+	if t.path == "" || t.toolUseID == "" {
+		return t
+	}
 	if cache, err := os.UserCacheDir(); err == nil {
-		cursorDir = filepath.Join(cache, "desire-path", "transcripts")
+		t.cursorDir = filepath.Join(cache, "desire-path", "transcripts")
 	}
-	pos, found, err := transcript.Locate(transcriptPath, toolUseID, cursorDir)
-	if err != nil || !found {
-		return // not readable or not there: leave the turn fields empty
+	ids := []string{t.toolUseID}
+	_, canFill := s.(turnFiller)
+	if canFill {
+		t.late = transcript.LoadPending(t.path, t.cursorDir)
+		for _, p := range t.late {
+			ids = append(ids, p.ToolUseID)
+		}
 	}
-	inv.TurnID = fmt.Sprintf("%s:%d", pos.SessionID, pos.Turn)
+	found, err := transcript.LocateAll(t.path, ids, t.cursorDir)
+	if err != nil {
+		return t // not readable: leave the turn fields empty
+	}
+	t.found = found
+	pos, ok := found[t.toolUseID]
+	if !ok {
+		t.missing = canFill
+		return t
+	}
+	inv.TurnID = turnID(pos)
 	inv.TurnSequence = pos.Sequence
 	inv.TurnLength = pos.Length
+	return t
+}
+
+func turnID(pos transcript.Position) string {
+	return fmt.Sprintf("%s:%d", pos.SessionID, pos.Turn)
+}
+
+// settle runs once the row is stored. It fills in earlier rows whose tool call
+// has now appeared, and remembers this row if its own call has not. Best effort.
+func (t turnContext) settle(ctx context.Context, s store.Store, row string) {
+	filler, ok := s.(turnFiller)
+	if !ok {
+		return
+	}
+	for _, p := range t.late {
+		pos, ok := t.found[p.ToolUseID]
+		if ok && filler.FillTurn(ctx, p.Row, turnID(pos), pos.Sequence, pos.Length) == nil {
+			transcript.DropPending(t.path, t.cursorDir, p)
+		}
+	}
+	if t.missing {
+		_ = transcript.SavePending(t.path, t.cursorDir, transcript.Pending{Row: row, ToolUseID: t.toolUseID})
+	}
 }
 
 // extraString extracts a string value from the Extra map, unquoting the JSON.

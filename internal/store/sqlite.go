@@ -995,6 +995,18 @@ func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation
 	return nil
 }
 
+// FillTurn adds turn fields to a stored invocation that has none. A row that
+// already has a turn is left alone.
+func (s *SQLiteStore) FillTurn(ctx context.Context, id, turnID string, sequence, length int) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE invocations SET turn_id = ?, turn_sequence = ?, turn_length = ? WHERE id = ? AND turn_id = ''`,
+		turnID, sequence, length, id)
+	if err != nil {
+		return fmt.Errorf("fill turn: %w", err)
+	}
+	return nil
+}
+
 // ListInvocations returns invocations matching the given filter options.
 func (s *SQLiteStore) ListInvocations(ctx context.Context, opts InvocationOpts) ([]model.Invocation, error) {
 	query := "SELECT id, source, instance_id, host_id, tool_name, is_error, error, cwd, timestamp, metadata, turn_id, turn_sequence, turn_length FROM invocations WHERE 1=1"
