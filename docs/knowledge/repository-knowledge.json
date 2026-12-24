@@ -16,7 +16,7 @@
       "source": "docs/book/src/architecture.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Farchitecture.md",
       "summary": "Source plugins normalize raw tool payloads into shared fields; ingestion persists calls through the store interface and query commands expose patterns. The defining Go interfaces remain the authority.",
-      "source_sha256": "d40d4b4b180ebae18d41e91114f82d0fbaa2cc9c105daf4c2543f7979f255dfa",
+      "source_sha256": "fef93cf2c2fef0285c6cb84d098b9dd97d177c4e559568ec23e619d6b013fd57",
       "type": "Concept"
     },
     {
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "40f8029b2f5c5a8e7b867071c4d930bf653e899b6d3cdf29a1f30788c499a40f",
+      "source_sha256": "c204b4aec39a2542687bec1b22592b984e9c08cafbc7741ddb59d332d31124f5",
       "properties": {
         "startHereOrder": 2
       }
