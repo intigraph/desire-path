@@ -18,7 +18,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var ingestSource string
+var (
+	ingestSource  string
+	ingestVerbose bool
+)
 
 var ingestCmd = &cobra.Command{
 	Use:   "ingest",
@@ -124,6 +127,10 @@ func doIngest(sourceName string) (*model.Invocation, error) {
 // everything: an ingest must not fail because a metrics gateway is unreachable,
 // unauthenticated or unconfigured.
 func reportMetrics(s store.Store, sourceName string, started time.Time, status int) {
+	if !metrics.Configured() {
+		metrics.Unconfigured(os.Stderr, ingestVerbose)
+		return
+	}
 	var samples []metrics.Sample
 	if status == 0 {
 		st, err := s.Stats(context.Background())
@@ -132,7 +139,7 @@ func reportMetrics(s store.Store, sourceName string, started time.Time, status i
 			status = 0 // the INGEST succeeded; only the reading failed
 		} else {
 			// NO source label: store.Stats is an unfiltered COUNT over the whole
-			// `desires` table, so these are GLOBAL totals. Labelling a global
+			// `desires` table, so these are this store's totals. Labelling that
 			// number with whichever source happened to trigger the push made it
 			// read as per-source AND destroyed the previous source's series on
 			// every push (measured, aegis-lu5502). Per-source counts already
@@ -150,5 +157,6 @@ func reportMetrics(s store.Store, sourceName string, started time.Time, status i
 
 func init() {
 	ingestCmd.Flags().StringVar(&ingestSource, "source", "", "source plugin name (required)")
+	ingestCmd.Flags().BoolVar(&ingestVerbose, "verbose", false, "also say when metrics are off because no gateway is set")
 	rootCmd.AddCommand(ingestCmd)
 }

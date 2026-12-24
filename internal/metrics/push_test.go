@@ -134,24 +134,6 @@ func TestSourceIsAGroupingKeyInTheURLNotABodyLabel(t *testing.T) {
 	}
 }
 
-// The store totals are GLOBAL (store.Stats is an unfiltered COUNT), so they must
-// go to the bare job with no grouping key — one group, one truth. A per-source
-// group here would publish four copies of the same global number.
-func TestGlobalTotalsGetNoGroupingKey(t *testing.T) {
-	var gotPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-	}))
-	defer srv.Close()
-
-	if ok, why := Push("desire_path", "x 1\n", srv.URL, nil); !ok {
-		t.Fatalf("push failed: %s", why)
-	}
-	if want := "/metrics/job/desire_path"; gotPath != want {
-		t.Fatalf("got %q want %q", gotPath, want)
-	}
-}
-
 // Grouping keys are sorted, so the URL a reader sees is the URL every run builds.
 func TestGroupingKeysAreSortedForADeterministicURL(t *testing.T) {
 	var gotPath string

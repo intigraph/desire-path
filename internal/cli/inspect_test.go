@@ -39,6 +39,7 @@ func resetFlags(t *testing.T) {
 	exportType = "desires"
 	recordSource = ""
 	ingestSource = ""
+	ingestVerbose = false
 }
 
 func TestInspectCmdBasic(t *testing.T) {

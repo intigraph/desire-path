@@ -159,6 +159,9 @@ For Claude Code specifically, the hook configuration lives in `~/.claude/setting
 |----------|-------------|---------|
 | `DESIRE_PATH_DB` | Override database path | `export DESIRE_PATH_DB=/tmp/test.db` |
 | `DESIRE_PATH_CONFIG` | Override config file path | `export DESIRE_PATH_CONFIG=/etc/dp/config.toml` |
+| `DESIRE_PATH_METRICS_PUSHGATEWAY` | Pushgateway for [metrics](metrics.md); unset means off | `export DESIRE_PATH_METRICS_PUSHGATEWAY=http://user@gateway.example` |
+| `DESIRE_PATH_METRICS_PASSWORD_FILE` | File holding the gateway password | `export DESIRE_PATH_METRICS_PASSWORD_FILE=/path/to/secret` |
+| `DESIRE_PATH_METRICS_INSTANCE` | Name for this store's series (default: host name) | `export DESIRE_PATH_METRICS_INSTANCE=laptop` |
 
 Environment variables take precedence over config file settings but are overridden by command-line flags.
 
