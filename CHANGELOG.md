@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.6](https://github.com/intigraph/desire-path/compare/v0.15.5...v0.15.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ingest:** fill in a tool call's turn once the transcript has it ([00ba71a](https://github.com/intigraph/desire-path/commit/00ba71a8dd6a8feefaafc0983e98a395c2083e91))
+* **ingest:** fill in a tool call's turn once the transcript has it ([a11781e](https://github.com/intigraph/desire-path/commit/a11781e74d2ebab78b804ae29587ad7275946492))
+
 ## [0.15.5](https://github.com/intigraph/desire-path/compare/v0.15.4...v0.15.5) (2026-12-23)
 
 
