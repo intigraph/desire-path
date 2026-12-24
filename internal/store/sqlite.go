@@ -146,6 +146,10 @@ func (s *SQLiteStore) migrate() error {
 		}
 	}
 
+	// Not a schema version: older releases refuse a version they do not know, and
+	// this changes no data. A failure here only leaves the lookup slower.
+	_, _ = s.db.Exec(failureSessionIndexSQL)
+
 	return nil
 }
 
@@ -315,10 +319,15 @@ func (s *SQLiteStore) migrateV8() error {
 	return nil
 }
 
+// failureSessionIndexSQL covers the session and time of precedingFailureSQL.
+const failureSessionIndexSQL = `CREATE INDEX IF NOT EXISTS idx_desires_session_time
+   ON desires(coalesce(session_id, ''), timestamp)`
+
 // precedingFailureSQL finds the newest matching failure in a time window. It starts
-// from the timestamp index, so only the window's failures are read. The first bound
-// is a whole second, a prefix of any stored time it admits; the exact bounds follow.
-// "+" keeps SQLite off the tool_name index, which holds every failure of a common tool.
+// from the session index, so it reads only this session's failures in the window and
+// not those of every other session. The first bound is a whole second, a prefix of
+// any stored time it admits; the exact bounds follow. "+" keeps SQLite off the
+// tool_name index, which holds every failure of a common tool.
 const precedingFailureSQL = `SELECT id, tool_input FROM desires
    WHERE timestamp >= ? AND +tool_name = ? AND coalesce(source, '') = ? AND coalesce(session_id, '') = ?
      AND rtrim(timestamp, 'Z') > ? AND rtrim(timestamp, 'Z') < ?
