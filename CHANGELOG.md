@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.15.7](https://github.com/intigraph/desire-path/compare/v0.15.6...v0.15.7) (2026-12-24)
+
+
+### Bug Fixes
+
+* **store:** wait for a locked database instead of losing the record ([692989b](https://github.com/intigraph/desire-path/commit/692989bf3045aeea50797b6f77511c4535d6fa01))
+* **store:** wait for a locked database instead of losing the record ([9a680f3](https://github.com/intigraph/desire-path/commit/9a680f3d4d05f5c57e1ba21904bd76d86e42b0da))
+
+
+### Performance Improvements
+
+* **store:** read only the session's own failures when looking for a recovery ([3eb48c2](https://github.com/intigraph/desire-path/commit/3eb48c2c51cb53d4c6a84a421d42fdae4372e15e))
+* **store:** read only the session's own failures when looking for a recovery ([0a34982](https://github.com/intigraph/desire-path/commit/0a34982bf881cd1fd5c2d9e9a87e3c121a319256))
+
 ## [0.15.6](https://github.com/intigraph/desire-path/compare/v0.15.5...v0.15.6) (2026-12-24)
 
 
