@@ -134,7 +134,7 @@ dp --db /tmp/test.db list
 
 ### SQLite Options
 
-dp uses pure-Go SQLite (via `modernc.org/sqlite`) with WAL mode enabled for concurrent reads and writes. There are no user-configurable SQLite options—the database is tuned for dp's access patterns.
+dp uses pure-Go SQLite (via `modernc.org/sqlite`) and waits up to 5 seconds when another process holds the database. There are no user-configurable SQLite options—the database is tuned for dp's access patterns.
 
 If you need to inspect the database directly:
 

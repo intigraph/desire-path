@@ -38,12 +38,14 @@ func New(dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("create data dir %s: %w", dir, err)
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	// Hooks of parallel agents write at the same time, so wait for the lock
+	// instead of losing the record. The driver reads settings only from _pragma.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 
-	// Single connection for WAL mode simplicity.
+	// Single connection: one process writes one record at a time.
 	db.SetMaxOpenConns(1)
 
 	s := &SQLiteStore{db: db}

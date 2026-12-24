@@ -20,7 +20,7 @@ graph LR
 2. **Command Execution**: Hook runs `dp record` or `dp ingest` with `--source <name>`, passing JSON via stdin
 3. **Source Plugin**: The named source plugin's `Extract` method parses the JSON into universal `Fields`
 4. **Normalization**: `ingest.Ingest` converts `Fields` to `Invocation` or `Desire`, generating UUID and timestamp
-5. **Storage**: Data is written to SQLite database with WAL mode enabled
+5. **Storage**: Data is written to SQLite database
 6. **Query**: CLI commands (`list`, `paths`, `inspect`, etc.) query the database
 7. **Output**: Results rendered as table or JSON
 
@@ -172,7 +172,7 @@ type Store interface {
 
 **Database**: Pure-Go SQLite via `modernc.org/sqlite` (no CGo, cross-compiles easily).
 
-**Concurrency**: WAL mode enabled for concurrent reads and writes. Writers don't block readers.
+**Concurrency**: Every recorded call is its own short-lived process. A process that finds the database locked waits up to 5 seconds for it.
 
 **Schema**:
 
@@ -375,7 +375,7 @@ install:
 **Scaling**:
 
 - SQLite handles millions of rows fine with proper indexes
-- WAL mode keeps reads fast during writes
+- Each write is one short transaction
 - If you exceed ~10M records, consider archiving old data or partitioning by date
 - For multi-machine aggregation, export to JSON and load into a central database
 

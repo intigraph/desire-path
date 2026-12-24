@@ -315,11 +315,11 @@ func TestPaveMissingFlag(t *testing.T) {
 	}
 }
 
-// --- Concurrent WAL writes ---
+// --- Concurrent writes ---
 
 // TestConcurrentIngest verifies that multiple concurrent dp ingest
 // invocations don't corrupt the database. Separate processes share the
-// same DB via WAL mode + busy_timeout. Under heavy system load (full
+// same DB and wait on its busy_timeout. Under heavy system load (full
 // integration suite), all writers may exceed the busy_timeout — the
 // important invariant is that the DB remains uncorrupted and sequential
 // writes recover afterward.
