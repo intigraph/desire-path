@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -231,8 +232,9 @@ func TestMigrateV8RollbackAndRetry(t *testing.T) {
 	}
 }
 
-// The lookup must read only its own window, not every failure ever stored.
-func TestPrecedingFailureLookupUsesTheTimestampIndex(t *testing.T) {
+// The lookup must read only its own session's window: not every failure ever
+// stored, and not those of other sessions.
+func TestPrecedingFailureLookupUsesTheSessionIndex(t *testing.T) {
 	s := newTestStore(t)
 	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+precedingFailureSQL, "", "", "", "", "", "")
 	if err != nil {
@@ -248,8 +250,35 @@ func TestPrecedingFailureLookupUsesTheTimestampIndex(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
-	if len(plan) == 0 || !strings.Contains(plan[0], "idx_desires_timestamp (timestamp>?)") {
-		t.Errorf("plan %q does not start from the timestamp index", plan)
+	if len(plan) == 0 || !strings.Contains(plan[0], "idx_desires_session_time (<expr>=? AND timestamp>?)") {
+		t.Errorf("plan %q does not start from the session index", plan)
+	}
+}
+
+// An existing store gets the index on open and keeps its schema version, so an
+// older release can still open it.
+func TestSessionIndexIsAddedWithoutANewSchemaVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desires.db")
+	for _, drop := range []bool{true, false} {
+		s, err := New(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version, indexes int
+		if err := s.db.QueryRow(`SELECT version, (SELECT count(*) FROM sqlite_master WHERE name = 'idx_desires_session_time') FROM schema_version`).Scan(&version, &indexes); err != nil {
+			t.Fatal(err)
+		}
+		if version != 8 || indexes != 1 {
+			t.Errorf("version %d, indexes %d; want 8 and 1", version, indexes)
+		}
+		if drop {
+			if _, err := s.db.Exec("DROP INDEX idx_desires_session_time"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
