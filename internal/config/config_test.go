@@ -171,8 +171,8 @@ func TestSetInvalidStoreMode(t *testing.T) {
 
 func TestValidKeys(t *testing.T) {
 	keys := ValidKeys()
-	if len(keys) != 9 {
-		t.Fatalf("expected 9 keys, got %d", len(keys))
+	if len(keys) != 11 {
+		t.Fatalf("expected 11 keys, got %d", len(keys))
 	}
 	// Verify sorted order.
 	for i := 1; i < len(keys); i++ {
@@ -393,5 +393,34 @@ func TestLoadFromReadError(t *testing.T) {
 	_, err := LoadFrom(dir)
 	if err == nil {
 		t.Fatal("expected error when reading directory as file")
+	}
+}
+
+func TestNoStoreKeys(t *testing.T) {
+	var c Config
+	if err := c.Set("no_store", `["mcp__*crm*","source:cursor"]`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get("no_store"); got != `["mcp__*crm*","source:cursor"]` {
+		t.Errorf("no_store = %s", got)
+	}
+	if err := c.Set("no_store", `["[bad"]`); err == nil {
+		t.Error("bad glob accepted")
+	}
+	if err := c.Set("no_store_defaults", "maybe"); err == nil {
+		t.Error("bad no_store_defaults accepted")
+	}
+	rule := c.NoStoreRule()
+	if rule.Match("claude-code", "mcp__claude_ai_Gmail__get_thread") == "" {
+		t.Error("defaults should apply unless turned off")
+	}
+	if rule.Match("claude-code", "mcp__acme_crm__get") != "mcp__*crm*" {
+		t.Error("configured pattern not applied")
+	}
+	if err := c.Set("no_store_defaults", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if c.NoStoreRule().Match("claude-code", "mcp__claude_ai_Gmail__get_thread") != "" {
+		t.Error("defaults applied though off")
 	}
 }

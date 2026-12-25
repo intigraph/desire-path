@@ -61,9 +61,11 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	if fields.Category == model.CategoryRejectedCall && strings.TrimSpace(fields.Error) == "" {
 		return model.Invocation{}, fmt.Errorf("rejected-call requires a rejection reason in error")
 	}
+	fields = withholdText(fields, sourceName)
 	fields = bashEvidence(fields)
 	fields = readEvidence(fields)
 	fields, idioms := argumentEvidence(fields)
+	fields = redactStored(fields)
 	var reviewFields *source.Fields
 	if os.Getenv("DP_QUIPU_REVIEW") == "1" {
 		hosts := strings.Split(os.Getenv("DP_QUIPU_HTTP_HOSTS"), ",")
