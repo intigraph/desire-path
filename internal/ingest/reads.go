@@ -2,10 +2,9 @@ package ingest
 
 import (
 	"encoding/json"
-	"regexp"
-	"strings"
 
 	"github.com/scbrown/desire-path/internal/readuse"
+	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/source"
 )
 
@@ -68,25 +67,6 @@ func readEvidence(fields *source.Fields, local bool) *source.Fields {
 	return &f
 }
 
-// credential matches the places a read's input can carry a secret: an
-// authorization, cookie, private-token, token or key header; curl's -u/--user,
-// -b/--cookie and --oauth2-bearer; and secret query or form parameters, bare
-// or quoted. Only the value is replaced. A read's target (the item, the query,
-// the URL path) is never in these positions.
-var credential = regexp.MustCompile(`(?i)` +
-	`((?:authorization|proxy-authorization|cookie|private-token|[a-z0-9-]*-(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\;]+(?:;\s*[^\s'"\\;]+)*;?` +
-	`|((?:^|\s)(?:-u|--user|-b|--cookie|--oauth2-bearer)(?:\s+|=)?)(?:'[^']*'|"[^"]*"|[^\s'"\\]+)` +
-	`|([?&;\s'"](?:access_token|private_token|token|api_key|apikey|key|secret|password|passwd|pwd)=)[^&\s'"\\]+`)
-
-// jsonCredential matches a JSON string member with a secret key written
-// inside a string, such as the body of curl -d '{"token":"..."}', escaped
-// quotes included. Group 1 runs up to the value's opening quote.
-var jsonCredential = regexp.MustCompile(`(?i)` +
-	`(\\?"[a-z0-9_-]*(?:token|password|passwd|secret|authorization|cookie|credential|key)\\?"\s*:\s*\\?")(?:[^"\\]|\\[^"])*`)
-
-// userinfo matches the user:password part of a URL.
-var userinfo = regexp.MustCompile(`(://)[^/\s@'"\\]+@`)
-
 // redactInput replaces credential values in every string of a kept input.
 // The input is valid JSON (checked by the caller); if it cannot be rewritten
 // it is not kept at all, so a secret is never stored by mistake.
@@ -105,9 +85,8 @@ func redactInput(raw json.RawMessage) json.RawMessage {
 func redactValue(v any) any {
 	switch x := v.(type) {
 	case string:
-		x = jsonCredential.ReplaceAllString(x, "${1}<redacted>")
-		x = userinfo.ReplaceAllString(x, "${1}<redacted>@")
-		return credential.ReplaceAllString(x, "$1$2$3<redacted>")
+		out, _ := redact.InputText(x)
+		return out
 	case []any:
 		for i := range x {
 			x[i] = redactValue(x[i])
@@ -126,13 +105,7 @@ func redactValue(v any) any {
 	return v
 }
 
-// secretKey reports a JSON key whose value is a secret by name.
-func secretKey(k string) bool {
-	k = strings.ToLower(k)
-	for _, s := range []string{"token", "password", "passwd", "secret", "api_key", "apikey", "authorization", "cookie", "credential"} {
-		if strings.Contains(k, s) {
-			return true
-		}
-	}
-	return strings.HasSuffix(k, "key")
-}
+// secretKey reports a JSON key whose value is a secret by name. Inputs are
+// stricter than responses: any value under such a key is dropped, not only a
+// string one, and any key ending in "key" counts.
+func secretKey(k string) bool { return redact.InputSecretKey(k) }

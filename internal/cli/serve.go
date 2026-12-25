@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/scbrown/desire-path/internal/config"
+	"github.com/scbrown/desire-path/internal/ingest"
 	"github.com/scbrown/desire-path/internal/server"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/spf13/cobra"
@@ -26,6 +28,12 @@ The server provides a RESTful JSON API at /api/v1/ with endpoints for desires,
 invocations, paths, aliases, stats, and inspection. A health check is available
 at /api/v1/health.
 
+The API has NO authentication. GET /api/v1/invocations returns each row's
+metadata, which holds stored tool responses (and the inputs dp keeps), and
+GET /api/v1/desires returns failed calls' inputs. The server therefore
+listens on loopback (127.0.0.1:7273) by default. Bind another address only
+behind something that authenticates, and dp warns when you do.
+
 Use dp config to set store_mode=remote and remote_url to point other dp instances
 at this server instead of a local database.`,
 	Example: `  # Start server on default port
@@ -43,6 +51,9 @@ at this server instead of a local database.`,
 		}
 		defer s.Close()
 
+		if cfg, err := config.LoadFrom(configPath); err == nil {
+			ingest.SetNoStore(cfg.NoStoreRule())
+		}
 		srv := server.New(s)
 
 		// Listen first so we can report the actual address.
@@ -52,6 +63,9 @@ at this server instead of a local database.`,
 		}
 
 		fmt.Fprintf(os.Stderr, "dp serve listening on %s\n", ln.Addr())
+		if !isLoopback(ln.Addr()) {
+			fmt.Fprintf(os.Stderr, "dp serve: WARNING: %s is not a loopback address and the API has no authentication; anyone who can reach it can read stored tool responses\n", ln.Addr())
+		}
 
 		// Graceful shutdown on SIGINT/SIGTERM.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -72,7 +86,16 @@ at this server instead of a local database.`,
 	},
 }
 
+// isLoopback reports whether a listener is reachable only from this host.
+func isLoopback(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP != nil && tcp.IP.IsLoopback()
+}
+
+// DefaultServeAddr is loopback only: the API is unauthenticated.
+const DefaultServeAddr = "127.0.0.1:7273"
+
 func init() {
-	serveCmd.Flags().StringVar(&serveAddr, "addr", ":7273", "address to listen on (host:port)")
+	serveCmd.Flags().StringVar(&serveAddr, "addr", DefaultServeAddr, "address to listen on (host:port); loopback by default because the API has no authentication")
 	rootCmd.AddCommand(serveCmd)
 }

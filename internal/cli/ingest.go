@@ -107,6 +107,10 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 
 	// Check track_tools allowlist: if non-empty and tool not listed, skip silently.
 	cfg, cfgErr := config.LoadFrom(configPath)
+	if cfgErr == nil {
+		// An unreadable config keeps the built-in no-store rule, never none.
+		ingest.SetNoStore(cfg.NoStoreRule())
+	}
 	if cfgErr == nil && len(cfg.TrackTools) > 0 {
 		allowed := false
 		for _, t := range cfg.TrackTools {

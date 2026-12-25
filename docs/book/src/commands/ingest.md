@@ -75,15 +75,20 @@ With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
 Before it is stored, credential values in the input are replaced with
-`<redacted>`: `Authorization`, `Cookie`, `PRIVATE-TOKEN` and other token or key
-headers; curl's `-u`/`--user`, `-b`/`--cookie` and `--oauth2-bearer`; secret
-query or form parameters, bare or quoted (`-d 'password=…'`); the password of
-a URL (`https://user:…@host`); JSON members written inside a command string
-(`-d '{"token":"…"}'`) whose key says token, password, secret, authorization,
-cookie, credential or key; and JSON keys of the input whose name says token,
-password, secret, cookie or credential, or ends in `key` (`private_key`,
-`secretKey`). An input over 64 KiB is recorded as
-`tool_input_omitted: "oversize"`.
+`<redacted>`: `Authorization`, `Cookie` (the whole value), `PRIVATE-TOKEN` and
+other token or key headers; inside a `curl` command, its `-u`/`--user`,
+`-b`/`--cookie` and `--oauth2-bearer` values (other programs' `-u` only when
+it carries `user:password`); secret query or form parameters, bare or quoted
+(`-d 'password=…'`, `?private_token=…`, `?key=…`); the whole userinfo of a
+URL (`https://user:…@host`, `https://…@host`); JSON members written inside a
+command string (`-d '{"token":"…"}'`, escaped quotes included) whose key says
+token, password, secret, authorization, cookie, credential or key; and JSON
+keys of the input whose name says token, password, secret, cookie or
+credential, or ends in `key` (`private_key`, `sshKey`). The rules live in one
+package, `internal/redact`, shared with stored responses; the key-suffix and
+`key=` rules apply to inputs only, since a response's `key` is often data. An
+input over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
+response, the input stays in the local store; ingest sends it nowhere.
 
 Inputs are kept only in a local store. With `store_mode = "remote"` every row
 is sent to `dp serve`, so ingest keeps no input at all; job attribution and

@@ -197,16 +197,16 @@ func TestCurlPostNeedsReadPaths(t *testing.T) {
 }
 
 func TestReadCommandsRejectsBareProgram(t *testing.T) {
-	for _, rc := range []string{"sd", "curl show"} {
+	for _, rc := range []string{"readprog", "curl show"} {
 		if _, err := New(&config.EntityUse{ReadCommands: []string{rc}}); err == nil {
 			t.Errorf("read_commands %q accepted", rc)
 		}
 	}
-	c, err := New(&config.EntityUse{ReadCommands: []string{"sd show", "cy recall", "sd list", "curl"}})
+	c, err := New(&config.EntityUse{ReadCommands: []string{"readprog show", "otherprog recall", "readprog list", "curl"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(c.Programs(), ","); got != "sd,cy,curl" {
+	if got := strings.Join(c.Programs(), ","); got != "readprog,otherprog,curl" {
 		t.Errorf("Programs() = %q", got)
 	}
 }

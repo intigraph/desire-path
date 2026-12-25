@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"github.com/scbrown/desire-path/internal/ingest"
 	"github.com/scbrown/desire-path/internal/model"
+	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -203,22 +205,35 @@ func executeCommand(command string) (string, error) {
 }
 
 // recordCorrections records correction events in the desires DB for metrics.
+// Each desire goes through the same privacy step as ingest
+// (ingest.PrepareDesire: the configured no-store rule, then credential
+// redaction). The corrected values come from the failed call's input, so
+// they get the input rules; under no-store they are not kept at all.
 func recordCorrections(s store.Store, ctx context.Context, payload postFailurePayload, corrections []correction) {
+	cfg, cfgErr := config.LoadFrom(configPath)
+	if cfgErr == nil {
+		// An unreadable config keeps the built-in no-store rule, never none.
+		ingest.SetNoStore(cfg.NoStoreRule())
+	}
+	rule := ingest.CurrentNoStore()
+	const source = "pave-correct"
 	for _, c := range corrections {
-		metadata, _ := json.Marshal(map[string]string{
-			"from":  c.description,
-			"to":    c.newValue,
-			"param": c.param,
-		})
+		meta := map[string]string{"param": c.param}
+		if rule.Match(source, payload.ToolName) == "" {
+			meta["from"], _ = redact.InputText(c.description)
+			meta["to"], _ = redact.InputText(c.newValue)
+		}
+		metadata, _ := json.Marshal(meta)
 		d := model.Desire{
 			ID:        fmt.Sprintf("correct-%d", time.Now().UnixNano()),
 			ToolName:  payload.ToolName,
 			Error:     payload.Error,
 			Category:  "correction",
-			Source:    "pave-correct",
+			Source:    source,
 			Timestamp: time.Now(),
 			Metadata:  metadata,
 		}
+		ingest.PrepareDesire(&d)
 		_ = s.RecordDesire(ctx, d)
 	}
 }

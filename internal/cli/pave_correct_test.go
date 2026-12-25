@@ -270,3 +270,86 @@ func TestRulesComposeRegardlessOfStoredOrder(t *testing.T) {
 		})
 	}
 }
+
+// runPaveCorrectWith stores one tool-name alias for tool, then runs
+// pave-correct on payload with the given config and returns the stored
+// correction desires. All credentials are synthetic.
+func runPaveCorrectWith(t *testing.T, tool string, cfg *config.Config, payload string) []model.Desire {
+	t.Helper()
+	db := filepath.Join(t.TempDir(), "test.db")
+	s, err := store.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAlias(context.Background(), model.Alias{From: tool, To: tool + "_v2"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	oldDB := dbPath
+	dbPath = db
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := cfg.SaveTo(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	configPath = cfgPath
+	t.Cleanup(func() { configPath, dbPath = config.Path(), oldDB })
+
+	oldStdout := os.Stdout
+	_, w, _ := os.Pipe()
+	os.Stdout = w
+	err = runPaveCorrect(strings.NewReader(payload))
+	w.Close()
+	os.Stdout = oldStdout
+	if err != nil {
+		t.Fatalf("runPaveCorrect: %v", err)
+	}
+
+	s, err = store.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	desires, err := s.ListDesires(context.Background(), store.ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []model.Desire
+	for _, d := range desires {
+		if d.Category == "correction" {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no correction desire recorded")
+	}
+	return out
+}
+
+func TestPaveCorrectRedactsStoredError(t *testing.T) {
+	payload := `{"tool_name":"fetch_page","tool_input":{"url":"https://example.test"},` +
+		`"error":"401 Authorization: Bearer fakePaveToken0123456789 for ?key=fakePaveKey1"}`
+	for _, d := range runPaveCorrectWith(t, "fetch_page", &config.Config{}, payload) {
+		blob := d.Error + string(d.ToolInput) + string(d.Metadata)
+		if strings.Contains(blob, "fakePaveToken0123456789") {
+			t.Errorf("credential stored on correction desire: %s", blob)
+		}
+		if !strings.Contains(d.Error, "401") {
+			t.Errorf("error text lost: %q", d.Error)
+		}
+	}
+}
+
+func TestPaveCorrectNoStoreToolKeepsNoText(t *testing.T) {
+	payload := `{"tool_name":"mcp__synthetic_mail__get_thread","tool_input":{"thread_id":"t1"},` +
+		`"error":"thread synthetic private subject not found"}`
+	cfg := &config.Config{}
+	for _, d := range runPaveCorrectWith(t, "mcp__synthetic_mail__get_thread", cfg, payload) {
+		blob := d.Error + string(d.ToolInput) + string(d.Metadata)
+		if strings.Contains(blob, "synthetic private subject") {
+			t.Errorf("no-store tool error text stored: %s", blob)
+		}
+		if !strings.Contains(string(d.Metadata), `"no_store"`) {
+			t.Errorf("no_store marker missing: %s", d.Metadata)
+		}
+	}
+}

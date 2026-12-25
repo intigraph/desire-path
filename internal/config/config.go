@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/scbrown/desire-path/internal/redact"
 )
 
 // DefaultTurnLengthThreshold is the default minimum tool call count for a turn
@@ -28,9 +31,20 @@ type Config struct {
 	RemoteURL           string   `toml:"remote_url,omitempty" json:"remote_url,omitempty"`
 	TurnLengthThreshold int      `toml:"turn_length_threshold,omitempty" json:"turn_length_threshold,omitempty"`
 	AutoCorrect         bool     `toml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
+	// NoStore are extra tool-name glob patterns (or "source:<name>") whose
+	// calls are stored without input, response or error text.
+	NoStore []string `toml:"no_store,omitempty" json:"no_store,omitempty"`
+	// NoStoreDefaults is "off" to drop the built-in no-store patterns; empty
+	// or "on" keeps them.
+	NoStoreDefaults string `toml:"no_store_defaults,omitempty" json:"no_store_defaults,omitempty"`
 	// EntityUse is the [entity_use] table. It is edited in config.toml, not
 	// through dp config set.
 	EntityUse *EntityUse `toml:"entity_use,omitempty" json:"entity_use,omitempty"`
+}
+
+// NoStoreRule returns the no-store rule this configuration describes.
+func (c *Config) NoStoreRule() redact.NoStore {
+	return redact.NewNoStore(c.NoStoreDefaults != "off", c.NoStore)
 }
 
 // EntityUse configures job attribution, Quipu read-input capture and the
@@ -99,11 +113,13 @@ var validKeys = map[string]bool{
 	"store_mode":            true,
 	"remote_url":            true,
 	"turn_length_threshold": true,
+	"no_store":              true,
+	"no_store_defaults":     true,
 }
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "known_tools", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "known_tools", "no_store", "no_store_defaults", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -247,6 +263,17 @@ func (c *Config) Get(key string) (string, error) {
 		return c.StoreMode, nil
 	case "remote_url":
 		return c.RemoteURL, nil
+	case "no_store":
+		if len(c.NoStore) == 0 {
+			return "", nil
+		}
+		b, err := json.Marshal(c.NoStore)
+		if err != nil {
+			return "", fmt.Errorf("marshaling no_store: %w", err)
+		}
+		return string(b), nil
+	case "no_store_defaults":
+		return c.NoStoreDefaults, nil
 	case "turn_length_threshold":
 		if c.TurnLengthThreshold == 0 {
 			return "", nil
@@ -309,6 +336,29 @@ func (c *Config) Set(key, value string) error {
 		c.StoreMode = value
 	case "remote_url":
 		c.RemoteURL = value
+	case "no_store":
+		if value == "" {
+			c.NoStore = nil
+			break
+		}
+		var patterns []string
+		if err := json.Unmarshal([]byte(value), &patterns); err != nil {
+			return fmt.Errorf("no_store must be a JSON array of patterns, e.g. '[\"mcp__*crm*\",\"source:cursor\"]': %w", err)
+		}
+		for i, p := range patterns {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("no_store[%d]: pattern must be non-empty", i)
+			}
+			if _, err := path.Match(strings.TrimPrefix(p, "source:"), ""); err != nil {
+				return fmt.Errorf("no_store[%d]: bad pattern %q: %w", i, p, err)
+			}
+		}
+		c.NoStore = patterns
+	case "no_store_defaults":
+		if value != "" && value != "on" && value != "off" {
+			return fmt.Errorf("no_store_defaults must be \"on\" or \"off\", got %q", value)
+		}
+		c.NoStoreDefaults = value
 	case "turn_length_threshold":
 		if value == "" {
 			c.TurnLengthThreshold = 0
