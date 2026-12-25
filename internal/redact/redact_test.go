@@ -194,3 +194,45 @@ func TestCookieHeaderRedactsWholeValue(t *testing.T) {
 		}
 	}
 }
+
+func TestTextRedactsJSONInStringAndUserinfo(t *testing.T) {
+	cases := []struct {
+		name, in, secret, keep string
+	}{
+		{"json token in body", `curl "$S/search" -d '{"query":"x","token":"fakesekrit"}'`, "fakesekrit", `"query":"x"`},
+		{"json authorization with space", `-d '{"authorization": "Bearer fakesekrit"}'`, "fakesekrit", `"authorization": "`},
+		{"escaped json", `curl -d "{\"api_key\":\"fakesekrit\"}"`, "fakesekrit", `\"api_key\":\"`},
+		{"json private_key", `--json '{"private_key":"fakesekrit"}'`, "fakesekrit", `"private_key":"`},
+		{"userinfo user and password", "https://alice:fakesekrit@quipu.test/search", "fakesekrit", "@quipu.test/search"},
+		{"userinfo token only", "https://fakesekrit@git.test/repo.git", "fakesekrit", "@git.test/repo.git"},
+		{"private_token param", "https://git.test/api?private_token=fakesekrit&x=1", "fakesekrit", "&x=1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, n := Text(tc.in)
+			if n == 0 || strings.Contains(out, tc.secret) {
+				t.Fatalf("secret survived (n=%d): %q", n, out)
+			}
+			if !strings.Contains(out, tc.keep) {
+				t.Fatalf("lost surrounding text %q: %q", tc.keep, out)
+			}
+		})
+	}
+}
+
+func TestInputRulesOnlyApplyToInputs(t *testing.T) {
+	for _, in := range []string{
+		`stdout: {"key":"PROJ-1","sort_key":"b"}`,
+		`curl "$S/search?key=fakesekrit"`,
+	} {
+		if out, n := Text(in); n != 0 || out != in {
+			t.Errorf("response text changed %q -> %q", in, out)
+		}
+		if out, _ := InputText(in); !strings.Contains(out, Marker) {
+			t.Errorf("input not redacted: %q", out)
+		}
+	}
+	if SecretKey("sshKey") || !InputSecretKey("sshKey") || !InputSecretKey("private_key") {
+		t.Error("key-suffix rule must apply to inputs only")
+	}
+}

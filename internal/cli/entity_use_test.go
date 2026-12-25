@@ -29,7 +29,8 @@ func TestEntityUseCmdEmitsIdsAndCountsOnly(t *testing.T) {
 		}
 	}
 	add("1", "job-session", "mcp__quipu__quipu_search", `{"tool_response":[{"type":"text","text":"`+secret+` search-api and proj-q1"}]}`)
-	add("2", "job-session", "Bash", `{"command_argv0":["readprog"],"tool_response":{"stdout":"proj-q1 again","stderr":""}}`)
+	add("2", "job-session", "Bash", `{"command_argv0":["readprog"],"tool_input":{"command":"readprog show proj-q1"},"tool_response":{"stdout":"proj-q1 again","stderr":""}}`)
+	add("6", "job-session", "Bash", `{"command_argv0":["readprog"],"tool_input":{"command":"readprog create proj-q1"},"tool_response":{"stdout":"search-api proj-q1","stderr":""}}`)
 	add("3", "new-session", "mcp__quipu__quipu_ask", `{"job_agent":"job-9","job_task":"job-proj-s2","tool_response":"search-api"}`)
 	add("4", "crew-session", "mcp__quipu__quipu_ask", `{"tool_response":"search-api"}`)
 	add("5", "job-session", "mcp__quipu__quipu_knot", `{"tool_response":"search-api"}`)
@@ -59,7 +60,7 @@ task_prefixes = ["job-"]
 item_pattern = 'proj-[a-z0-9]{2,6}(?:\.[0-9]+)*'
 read_tools = ["mcp__*quipu*"]
 write_tools = ["*knot*"]
-read_programs = ["readprog"]
+read_commands = ["readprog show"]
 
 [entity_use.job_record]
 job_id = "name"

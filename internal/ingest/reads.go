@@ -29,18 +29,18 @@ func SetReadUse(c *readuse.Classifier) {
 //
 //   - job_agent and job_task, from the configured environment variables of
 //     the hook process, so a row names the job and task it came from;
-//   - tool_input, for Quipu reads only (the shared classifier), so the read's target is
-//     not lost. It is kept exactly like tool_response: in the local store,
-//     never sent anywhere by ingest.
+//   - tool_input, for Quipu reads only (the shared classifier), so the read's
+//     target is not lost, and only when the store is local (local is false
+//     for a remote store, where the row would be sent to dp serve).
 //
 // Every other call's input is still dropped.
-func readEvidence(fields *source.Fields) *source.Fields {
+func readEvidence(fields *source.Fields, local bool) *source.Fields {
 	agent, task := reads.Attribution()
 	var argv0 []string
 	if raw, ok := fields.Extra["command_argv0"]; ok {
 		_ = json.Unmarshal(raw, &argv0)
 	}
-	keep := len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && reads.IsRead(fields.ToolName, argv0)
+	keep := local && len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && reads.IsRead(fields.ToolName, argv0, fields.ToolInput)
 	// An input that is not JSON would make the whole row unstorable.
 	keep = keep && json.Valid(fields.ToolInput)
 	if agent == "" && task == "" && !keep {
@@ -85,7 +85,7 @@ func redactInput(raw json.RawMessage) json.RawMessage {
 func redactValue(v any) any {
 	switch x := v.(type) {
 	case string:
-		out, _ := redact.Text(x)
+		out, _ := redact.InputText(x)
 		return out
 	case []any:
 		for i := range x {
@@ -107,5 +107,5 @@ func redactValue(v any) any {
 
 // secretKey reports a JSON key whose value is a secret by name. Inputs are
 // stricter than responses: any value under such a key is dropped, not only a
-// string one.
-func secretKey(k string) bool { return redact.SecretKey(k) }
+// string one, and any key ending in "key" counts.
+func secretKey(k string) bool { return redact.InputSecretKey(k) }

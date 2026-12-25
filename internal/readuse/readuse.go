@@ -6,6 +6,7 @@
 package readuse
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Neutral defaults.
@@ -38,6 +40,11 @@ type Classifier struct {
 	readTools    []string
 	writeTools   []string
 	programs     []string
+	readCmds     [][]string
+	curl         bool
+	flags        map[string]map[string]bool
+	valueFlags   map[string]map[string]bool
+	readPaths    []string
 	JobRecord    config.JobRecordFields
 }
 
@@ -57,7 +64,6 @@ func New(cfg *config.EntityUse) (*Classifier, error) {
 		agentEnv:     or(cfg.AgentEnv, DefaultAgentEnv),
 		taskEnv:      or(cfg.TaskEnv, DefaultTaskEnv),
 		taskPrefixes: cfg.TaskPrefixes,
-		programs:     cfg.ReadPrograms,
 		JobRecord: config.JobRecordFields{
 			JobID:    or(cfg.JobRecord.JobID, DefaultJobRecord.JobID),
 			Seed:     or(cfg.JobRecord.Seed, DefaultJobRecord.Seed),
@@ -72,7 +78,30 @@ func New(cfg *config.EntityUse) (*Classifier, error) {
 		}
 		c.item = re
 	}
+	for _, rc := range cfg.ReadCommands {
+		words := strings.Fields(rc)
+		if len(words) == 0 {
+			continue
+		}
+		switch {
+		case words[0] == "curl" && len(words) == 1:
+			c.curl = true
+		case len(words) == 1:
+			return nil, fmt.Errorf("entity_use.read_commands: %q names no subcommand", rc)
+		case words[0] == "curl":
+			return nil, fmt.Errorf("entity_use.read_commands: %q: curl takes no subcommand", rc)
+		}
+		if !c.isProgram(words[0]) {
+			c.programs = append(c.programs, words[0])
+		}
+		c.readCmds = append(c.readCmds, words)
+	}
+	c.flags = flagSets(cfg.Flags)
+	c.valueFlags = flagSets(cfg.ValueFlags)
 	var err error
+	if c.readPaths, err = globs("read_paths", cfg.ReadPaths); err != nil {
+		return nil, err
+	}
 	if c.readTools, err = globs("read_tools", cfg.ReadTools); err != nil {
 		return nil, err
 	}
@@ -80,6 +109,14 @@ func New(cfg *config.EntityUse) (*Classifier, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+func flagSets(in map[string][]string) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(in))
+	for prog, names := range in {
+		out[prog] = set(names...)
+	}
+	return out
 }
 
 func or(v, def string) string {
@@ -114,20 +151,376 @@ func matchAny(patterns []string, name string) bool {
 }
 
 // IsRead reports whether a call is a Quipu read: a tool matching a read
-// pattern and no write pattern, or a shell call whose parsed programs
-// (command_argv0) include a read program.
-func (c *Classifier) IsRead(toolName string, argv0 []string) bool {
+// pattern and no write pattern, or a shell call that positively matches the
+// closed read allowlist. Every other call is not a read: its input is never
+// kept and its response never counted.
+//
+// A shell call is a read when its parsed programs (command_argv0) include a
+// read program, its command, read from input (the tool_input, with a
+// "command" or "cmd" field), parses, and every call in it that names a read
+// program is a read:
+//
+//   - a program's call is a read when its leading words, after its flags and
+//     their values are skipped, match a read_commands entry ("tool show"
+//     matches tool --db x show y). Every flag must be listed for the program
+//     in flags or value_flags; an unknown flag, whose value could shift the
+//     subcommand, makes the call not a read;
+//   - a curl call is a read when "curl" is a read_commands entry and every
+//     flag in it is known to dp, it uploads nothing, and either it sends GET
+//     or HEAD with no body, or it sends POST (set with -X/--request or
+//     implied by a body: -d, --data*, --json, -F, --form*) to URLs whose
+//     paths all match read_paths. With no read_paths, no POST is a read.
+//     Combined short flags (-sX DELETE, -sXPOST, -sd x) are parsed;
+//   - a read program named anywhere but as a call's first word (xargs tool
+//     create, sh -c 'tool create') makes the call not a read.
+func (c *Classifier) IsRead(toolName string, argv0 []string, input json.RawMessage) bool {
 	if c.IsReadTool(toolName) {
 		return true
 	}
+	if !c.namesReadProgram(argv0) {
+		return false
+	}
+	calls, ok := shellCalls(input)
+	if !ok {
+		return false
+	}
+	read := false
+	for _, words := range calls {
+		if len(words) == 0 {
+			continue
+		}
+		if !c.isProgram(path.Base(words[0])) {
+			if c.mentionsProgram(words) {
+				return false
+			}
+			continue
+		}
+		if !c.isReadCall(words) {
+			return false
+		}
+		read = true
+	}
+	return read
+}
+
+func (c *Classifier) namesReadProgram(argv0 []string) bool {
 	for _, name := range argv0 {
-		for _, p := range c.programs {
-			if name == p {
+		if c.isProgram(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Classifier) isProgram(name string) bool {
+	for _, p := range c.programs {
+		if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsProgram reports whether any word of a call names a read program,
+// alone or as one token of a quoted command.
+func (c *Classifier) mentionsProgram(words []string) bool {
+	for _, w := range words {
+		for _, tok := range strings.FieldsFunc(w, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '|' || r == '&' || r == '(' || r == ')' || r == '`' || r == '\'' || r == '"'
+		}) {
+			if c.isProgram(path.Base(tok)) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// isReadCall applies the allowlist to one call of a read program.
+func (c *Classifier) isReadCall(words []string) bool {
+	prog := path.Base(words[0])
+	if prog == "curl" && c.curl {
+		return c.curlRead(words[1:])
+	}
+	pos, ok := c.positionals(prog, words[1:])
+	if !ok {
+		return false
+	}
+	for _, rc := range c.readCmds {
+		if rc[0] != prog || len(rc) < 2 || len(pos) < len(rc)-1 {
+			continue
+		}
+		match := true
+		for i, w := range rc[1:] {
+			if pos[i] != w {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+// positionals returns a program's arguments with its flags and their values
+// skipped, or false when a flag is not listed for the program.
+func (c *Classifier) positionals(prog string, args []string) ([]string, bool) {
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(pos, args[i+1:]...), true
+		}
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			pos = append(pos, a)
+			continue
+		}
+		name, _, inline := strings.Cut(a, "=")
+		switch {
+		case c.valueFlags[prog][name]:
+			if !inline {
+				i++
+				if i >= len(args) {
+					return nil, false
+				}
+			}
+		case c.flags[prog][name] && !inline:
+		default:
+			return nil, false
+		}
+	}
+	return pos, true
+}
+
+// curl's own options. These describe curl, not any deployment.
+var (
+	// Short options that take a value, and short options that do not. -K
+	// (a config file), -Q (FTP commands) and -: (a next request) are absent,
+	// so a call using one is not a read.
+	curlShortValue = "AbcCdDeEFHhmoPrtTuUwxXyYz"
+	curlShortBool  = "#0123456aBfgGiIjJkLlMnNOpqRsSvVZ"
+	curlLongValue  = set("abstract-unix-socket", "aws-sigv4", "cacert", "capath", "cert", "cert-type", "ciphers",
+		"connect-timeout", "connect-to", "cookie", "cookie-jar", "data", "data-ascii", "data-binary", "data-raw",
+		"data-urlencode", "dns-servers", "dump-header", "expect100-timeout", "form", "form-string", "header",
+		"interface", "json", "keepalive-time", "key", "key-type", "limit-rate", "max-filesize", "max-redirs",
+		"max-time", "netrc-file", "noproxy", "oauth2-bearer", "output", "pass", "proxy", "proxy-header",
+		"proxy-user", "range", "referer", "request", "resolve", "retry", "retry-delay", "retry-max-time",
+		"stderr", "time-cond", "trace", "trace-ascii", "unix-socket", "upload-file", "url", "user",
+		"user-agent", "write-out")
+	curlLongBool = set("anyauth", "basic", "compressed", "create-dirs", "digest", "fail", "fail-early",
+		"fail-with-body", "get", "globoff", "head", "http1.0", "http1.1", "http2", "http2-prior-knowledge",
+		"http3", "include", "insecure", "ipv4", "ipv6", "location", "location-trusted", "negotiate", "netrc",
+		"netrc-optional", "no-buffer", "no-keepalive", "no-progress-meter", "ntlm", "path-as-is",
+		"progress-bar", "raw", "remote-header-name", "remote-name", "remote-time", "show-error", "silent",
+		"ssl", "styled-output", "tcp-nodelay", "tlsv1.2", "tlsv1.3", "verbose")
+)
+
+func set(names ...string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// curlRead reports whether a curl call is a read under the curl rule.
+func (c *Classifier) curlRead(args []string) bool {
+	var (
+		method             string
+		head, get          bool
+		data, body, upload bool
+		urls               []string
+	)
+	option := func(name, value string) {
+		switch name {
+		case "X", "request":
+			method = strings.ToUpper(value)
+		case "I", "head":
+			head = true
+		case "G", "get":
+			get = true
+		case "d", "data", "data-ascii", "data-binary", "data-raw", "data-urlencode":
+			data = true
+		case "F", "form", "form-string", "json":
+			body = true
+		case "T", "upload-file":
+			upload = true
+		case "url":
+			urls = append(urls, value)
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() (string, bool) {
+			if i+1 < len(args) {
+				i++
+				return args[i], true
+			}
+			return "", false
+		}
+		switch {
+		case a == "--":
+			urls = append(urls, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "--"):
+			name, value, inline := strings.Cut(a[2:], "=")
+			switch {
+			case curlLongValue[name]:
+				if !inline {
+					v, ok := next()
+					if !ok {
+						return false
+					}
+					value = v
+				}
+				option(name, value)
+			case curlLongBool[name] && !inline:
+				option(name, "")
+			default:
+				return false
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			// A cluster of short options: each letter is a flag until one
+			// that takes a value, which takes the rest of the word or the
+			// next word.
+			for j := 1; j < len(a); j++ {
+				f := a[j]
+				switch {
+				case strings.IndexByte(curlShortValue, f) >= 0:
+					value := a[j+1:]
+					if value == "" {
+						v, ok := next()
+						if !ok {
+							return false
+						}
+						value = v
+					}
+					option(string(f), value)
+					j = len(a)
+				case strings.IndexByte(curlShortBool, f) >= 0:
+					option(string(f), "")
+				default:
+					return false
+				}
+			}
+		default:
+			urls = append(urls, a)
+		}
+	}
+	if upload || len(urls) == 0 {
+		return false
+	}
+	hasBody := body || (data && !get)
+	if method == "" {
+		switch {
+		case head:
+			method = "HEAD"
+		case hasBody:
+			method = "POST"
+		default:
+			method = "GET"
+		}
+	}
+	switch method {
+	case "GET", "HEAD":
+		if !hasBody {
+			return true
+		}
+	case "POST":
+	default:
+		return false
+	}
+	if len(c.readPaths) == 0 {
+		return false
+	}
+	for _, u := range urls {
+		if !matchAny(c.readPaths, urlPath(u)) {
+			return false
+		}
+	}
+	return true
+}
+
+// urlPath is the path of a URL as written: after the scheme and host, or
+// after a leading variable ("$QUIPU_SERVER/search" gives /search), without
+// a query or fragment.
+func urlPath(u string) string {
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if i := strings.IndexByte(u, '/'); i >= 0 {
+		u = u[i:]
+	} else {
+		u = "/"
+	}
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.ToLower(u)
+}
+
+// shellCalls parses a shell tool input into the words of each simple
+// command. A word with an expansion keeps the expansion as written ($X).
+func shellCalls(input json.RawMessage) ([][]string, bool) {
+	var in struct {
+		Command string `json:"command"`
+		Cmd     string `json:"cmd"`
+	}
+	if len(input) == 0 || json.Unmarshal(input, &in) != nil {
+		return nil, false
+	}
+	command := in.Command
+	if command == "" {
+		command = in.Cmd
+	}
+	if command == "" {
+		return nil, false
+	}
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, false
+	}
+	var calls [][]string
+	syntax.Walk(f, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+			words := make([]string, len(call.Args))
+			for i, w := range call.Args {
+				words[i] = wordText(w)
+			}
+			calls = append(calls, words)
+		}
+		return true
+	})
+	return calls, true
+}
+
+func wordText(w *syntax.Word) string {
+	var b strings.Builder
+	var parts func([]syntax.WordPart)
+	parts = func(ps []syntax.WordPart) {
+		for _, p := range ps {
+			switch x := p.(type) {
+			case *syntax.Lit:
+				b.WriteString(x.Value)
+			case *syntax.SglQuoted:
+				b.WriteString(x.Value)
+			case *syntax.DblQuoted:
+				parts(x.Parts)
+			case *syntax.ParamExp:
+				if x.Param != nil {
+					b.WriteString("$" + x.Param.Value)
+				} else {
+					b.WriteString("$")
+				}
+			default:
+				b.WriteString("$")
+			}
+		}
+	}
+	parts(w.Parts)
+	return b.String()
 }
 
 // IsReadTool reports whether a tool name alone is a read.
@@ -139,7 +532,8 @@ func (c *Classifier) IsReadTool(toolName string) bool {
 // ReadTools returns the lowercased read globs, for a store prefilter.
 func (c *Classifier) ReadTools() []string { return c.readTools }
 
-// Programs returns the read programs, for a store prefilter.
+// Programs returns the programs named in read_commands, for a store
+// prefilter.
 func (c *Classifier) Programs() []string { return c.programs }
 
 // ItemPattern returns the work-item id pattern, or nil when none is set.

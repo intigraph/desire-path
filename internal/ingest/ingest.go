@@ -63,7 +63,8 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	}
 	fields = withholdText(fields, sourceName)
 	fields = bashEvidence(fields)
-	fields = readEvidence(fields)
+	_, remote := s.(*store.RemoteStore)
+	fields = readEvidence(fields, !remote)
 	fields, idioms := argumentEvidence(fields)
 	fields = redactStored(fields)
 	var reviewFields *source.Fields

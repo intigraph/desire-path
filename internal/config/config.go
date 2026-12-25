@@ -68,9 +68,19 @@ type EntityUse struct {
 	// pattern. Default none: no tool is a read.
 	ReadTools  []string `toml:"read_tools,omitempty" json:"read_tools,omitempty"`
 	WriteTools []string `toml:"write_tools,omitempty" json:"write_tools,omitempty"`
-	// ReadPrograms are shell programs (command_argv0) whose calls are reads.
-	// Default none.
-	ReadPrograms []string `toml:"read_programs,omitempty" json:"read_programs,omitempty"`
+	// ReadCommands is the closed allowlist of shell reads: a program and the
+	// leading words of a read subcommand ("tool show", "tool comments
+	// list"). A bare "curl" entry admits curl calls that pass the curl rule.
+	// A shell call that matches no entry is not a read. Default none.
+	ReadCommands []string `toml:"read_commands,omitempty" json:"read_commands,omitempty"`
+	// Flags and ValueFlags list, per program, the flags a read call may
+	// carry: ValueFlags take a value (--db x, --db=x), Flags do not. A call
+	// with a flag in neither list is not a read. Default none.
+	Flags      map[string][]string `toml:"flags,omitempty" json:"flags,omitempty"`
+	ValueFlags map[string][]string `toml:"value_flags,omitempty" json:"value_flags,omitempty"`
+	// ReadPaths are glob patterns over URL paths; a curl POST is a read only
+	// when every URL it names matches one. Default none: no POST is a read.
+	ReadPaths []string `toml:"read_paths,omitempty" json:"read_paths,omitempty"`
 	// JobRecord gives the field paths of a job record for --jobs.
 	JobRecord JobRecordFields `toml:"job_record,omitempty" json:"job_record,omitempty"`
 }

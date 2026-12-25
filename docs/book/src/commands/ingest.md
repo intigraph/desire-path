@@ -52,19 +52,47 @@ dp drops tool inputs, with one exception: the input of a Quipu read is kept as
 target (the item shown, the query asked, the URL fetched) is not lost. What a
 read is comes from the same `[entity_use]` table that `dp entity-use` uses:
 a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
-shell call whose `command_argv0` includes one of `read_programs`. With none
-configured (the default), no input is kept. See
+shell call that positively matches the closed read allowlist. Every other
+call is not a read, including any command dp cannot parse, and its input is
+dropped. Each call in the command that names a read program must be a read:
+
+- a program's call is a read when its leading words, with its flags and their
+  values skipped, match a `read_commands` entry (`"tool show"` matches
+  `tool --db x show y`). Every flag must be listed for the program in `flags`
+  or `value_flags`; an unknown flag, whose value could move the subcommand,
+  makes the call not a read. `tool --db x create` is not a read.
+- curl is a read when `read_commands` holds `"curl"`, every flag in the call is
+  one dp knows (`-K`/`--config`, `-Q` and `--next` are never reads), it uploads
+  nothing (`-T`), and either it sends GET or HEAD with no body, or it sends
+  POST (`-X POST`, or a body from `-d`, `--data*`, `--json` or `-F`) to URLs
+  whose paths all match `read_paths`. Combined short flags are parsed, so
+  `-sX DELETE`, `-sXPOST` and `-sd {}` are seen. With no `read_paths`, no POST
+  is a read.
+- a read program named anywhere else (`xargs tool create`,
+  `sh -c 'tool create'`) makes the command not a read.
+
+With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
 Before it is stored, credential values in the input are replaced with
 `<redacted>`: `Authorization`, `Cookie` (the whole value), `PRIVATE-TOKEN` and
 other token or key headers; inside a `curl` command, its `-u`/`--user`,
 `-b`/`--cookie` and `--oauth2-bearer` values (other programs' `-u` only when
-it carries `user:password`); secret
-query or form parameters, bare or quoted (`-d 'password=…'`); and JSON keys
-whose name says token, password, secret, key, cookie or credential. An input
-over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
+it carries `user:password`); secret query or form parameters, bare or quoted
+(`-d 'password=…'`, `?private_token=…`, `?key=…`); the whole userinfo of a
+URL (`https://user:…@host`, `https://…@host`); JSON members written inside a
+command string (`-d '{"token":"…"}'`, escaped quotes included) whose key says
+token, password, secret, authorization, cookie, credential or key; and JSON
+keys of the input whose name says token, password, secret, cookie or
+credential, or ends in `key` (`private_key`, `sshKey`). The rules live in one
+package, `internal/redact`, shared with stored responses; the key-suffix and
+`key=` rules apply to inputs only, since a response's `key` is often data. An
+input over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
 response, the input stays in the local store; ingest sends it nowhere.
+
+Inputs are kept only in a local store. With `store_mode = "remote"` every row
+is sent to `dp serve`, so ingest keeps no input at all; job attribution and
+the rest of the row are recorded as before.
 
 ## Codex tool calls
 

@@ -35,7 +35,7 @@
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
       "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output and store selection; legacy JSON loading is handled separately.",
-      "source_sha256": "26e43f8d49f0ce73c42eb2e7db4b1172f80809be62adf4a588e3ea5e485eddfd",
+      "source_sha256": "60bc6388c5b5b86e77632caa4f447e441bdb7930f6cb814175847c76ad365412",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"

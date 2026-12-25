@@ -45,7 +45,9 @@ to the consumer.
 The command reads successful Quipu reads that have a stored `tool_response`.
 A read is decided by the same classifier `dp ingest` uses to keep a read's
 input: a tool whose name matches a `read_tools` glob and no `write_tools`
-glob, or a shell call whose `command_argv0` includes one of `read_programs`.
+glob, or a shell call whose kept input matches the closed read allowlist,
+`read_commands` (see [dp ingest](./ingest.md)). A shell call without a kept
+input is not counted.
 
 Two extractors run over each response text:
 
@@ -80,7 +82,10 @@ Every name that belongs to another tool is configuration. Edit the table in
 | `item_pattern` | none (item extractor off) | Work-item id regular expression |
 | `read_tools` | none | Case-insensitive globs of read tool names |
 | `write_tools` | none | Globs that exclude a matching tool (writes) |
-| `read_programs` | none | Shell programs whose calls are reads |
+| `read_commands` | none | The closed allowlist of shell reads: a program and the leading words of a read subcommand (`"tool show"`, `"tool comments list"`); a bare `"curl"` admits curl under the curl rule |
+| `flags.<program>` | none | Flags a read call of the program may carry that take no value |
+| `value_flags.<program>` | none | Flags of the program that take a value (`--db x`, `--db=x`); skipped with their value |
+| `read_paths` | none (no curl POST is a read) | Globs over URL paths; a curl POST is a read only to a matching path |
 | `job_record.job_id` | `job_id` | Path of the job id in a job record |
 | `job_record.seed` | `seed` | Path of the work item |
 | `job_record.attempt` | `attempt` | Path of the attempt |
@@ -97,7 +102,14 @@ task_prefixes = ["task-"]
 item_pattern = 'proj-[a-z0-9]{2,6}(?:\.[0-9]+)*'
 read_tools = ["mcp__*quipu*"]
 write_tools = ["*import*", "*episode*", "*share*", "*knot*", "*retract*"]
-read_programs = ["curl"]
+read_commands = ["tool show", "tool list", "tool search", "tool comments list", "mem recall", "curl"]
+read_paths = ["/search", "/query"]
+
+[entity_use.flags]
+tool = ["--json"]
+
+[entity_use.value_flags]
+tool = ["--db", "--limit", "-l"]
 
 [entity_use.job_record]
 job_id = "name"

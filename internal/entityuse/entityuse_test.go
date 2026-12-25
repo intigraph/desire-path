@@ -22,7 +22,7 @@ func testUse(t *testing.T) *readuse.Classifier {
 		ItemPattern:  `proj-[a-z0-9]{2,6}(?:\.[0-9]+)*`,
 		ReadTools:    []string{"mcp__*quipu*"},
 		WriteTools:   []string{"*knot*", "*import*"},
-		ReadPrograms: []string{"readprog", "curl"},
+		ReadCommands: []string{"readprog show", "curl"},
 		JobRecord:    config.JobRecordFields{JobID: "name", Seed: "item", Attempt: "attempt", Sessions: "usage.sessions[].id"},
 	})
 	if err != nil {
@@ -64,9 +64,10 @@ func TestResponseTextShapes(t *testing.T) {
 }
 
 func TestIsReadUsesSharedClassifier(t *testing.T) {
-	meta := func(argv0 ...string) map[string]json.RawMessage {
+	meta := func(command string, argv0 ...string) map[string]json.RawMessage {
 		b, _ := json.Marshal(argv0)
-		return map[string]json.RawMessage{"command_argv0": b}
+		in, _ := json.Marshal(map[string]string{"command": command})
+		return map[string]json.RawMessage{"command_argv0": b, "tool_input": in}
 	}
 	c := testUse(t)
 	cases := []struct {
@@ -78,9 +79,11 @@ func TestIsReadUsesSharedClassifier(t *testing.T) {
 		{"mcp__homelab__quipu_ask", nil, true},
 		{"mcp__quipu__quipu_knot", nil, false},
 		{"mcp__quipu__quipu_import_promote", nil, false},
-		{"Bash", meta("readprog"), true},
-		{"Bash", meta("git", "curl"), true},
-		{"Bash", meta("git"), false},
+		{"Bash", meta("readprog show proj-x1", "readprog"), true},
+		{"Bash", meta(`git log && curl "$Q/search?q=x"`, "git", "curl"), true},
+		{"Bash", meta(`curl -X POST "$Q/import" -d @f`, "curl"), false},
+		{"Bash", meta("git status", "git"), false},
+		{"Bash", map[string]json.RawMessage{"command_argv0": json.RawMessage(`["readprog"]`)}, false},
 		{"Read", nil, false},
 	}
 	for _, tc := range cases {

@@ -27,6 +27,10 @@ type rule struct {
 var rules = []rule{
 	// PEM private key blocks, whole.
 	{re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)},
+	// A JSON string member with a secret-named key written inside a string,
+	// such as the body of curl -d '{"token":"..."}', escaped quotes included.
+	// The whole value is replaced, spaces and all ("Bearer x").
+	{re: regexp.MustCompile(`(?i)(\\?"[a-z0-9_-]*(?:token|password|passwd|secret|authorization|cookie|credential|api_?key|private_?key|access_?key|secret_?key)\\?"\s*:\s*\\?")(?:[^"\\]|\\[^"])+`), keep: 1},
 	// Cookie and Set-Cookie headers: keep the name, replace the whole value
 	// (every name=value pair and attribute up to the end of the line or the
 	// closing quote), not only the first pair.
@@ -40,9 +44,9 @@ var rules = []rule{
 	// colon and are left alone; curl's own flags are handled by curlFlags.
 	{re: regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:\s+|=)?['"]?)[^\s'"\\:-][^\s'"\\:]*:[^\s'"\\]+`), keep: 1},
 	// Secret query, form and assignment parameters: password=..., token=...
-	{re: regexp.MustCompile(`(?i)((?:^|[?&;\s,{"'])(?:access_token|refresh_token|id_token|token|api_key|apikey|client_secret|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^&\s'"\\,;}]+`), keep: 1},
-	// Credentials in a URL's userinfo: scheme://user:secret@host
-	{re: regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/:@'"]+:)[^\s/@'"]+(@)`), keep: 2},
+	{re: regexp.MustCompile(`(?i)((?:^|[?&;\s,{"'])(?:access_token|refresh_token|id_token|private_token|token|api_key|apikey|client_secret|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^&\s'"\\,;}]+`), keep: 1},
+	// A URL's whole userinfo: scheme://user:secret@host and scheme://token@host.
+	{re: regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/?#@'"\\]+(@)`), keep: 2},
 	// Well-known API key and token shapes.
 	{re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},                                   // AWS access key id
 	{re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}\b`)},                                  // GitHub tokens
@@ -56,10 +60,33 @@ var rules = []rule{
 	{re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)}, // JWT
 }
 
+// inputRules apply to stored tool inputs only, on top of rules: a kept input
+// is a command or query, where any key-named value is a credential, while a
+// response's "key" is often data (an issue key, a sort key).
+var inputRules = []rule{
+	// A JSON string member whose key ends in "key", written inside a string.
+	{re: regexp.MustCompile(`(?i)(\\?"[a-z0-9_-]*key\\?"\s*:\s*\\?")(?:[^"\\]|\\[^"])+`), keep: 1},
+	// A key= query or form parameter.
+	{re: regexp.MustCompile(`(?i)([?&;\s'"]key=)[^&\s'"\\]+`), keep: 1},
+}
+
 // Text returns s with every credential-shaped substring replaced by Marker,
 // and how many replacements were made.
 func Text(s string) (string, int) {
 	s, n := curlFlags(s)
+	s, m := apply(s, rules)
+	return s, n + m
+}
+
+// InputText is Text for a stored tool input: it also applies inputRules.
+func InputText(s string) (string, int) {
+	s, n := Text(s)
+	s, m := apply(s, inputRules)
+	return s, n + m
+}
+
+func apply(s string, rules []rule) (string, int) {
+	n := 0
 	for _, r := range rules {
 		if !r.re.MatchString(s) {
 			continue
@@ -159,6 +186,12 @@ func SecretKey(k string) bool {
 		}
 	}
 	return false
+}
+
+// InputSecretKey reports a JSON object key of a tool input whose value is a
+// secret: a SecretKey, or any key ending in "key" (private_key, secretKey).
+func InputSecretKey(k string) bool {
+	return SecretKey(k) || strings.HasSuffix(strings.ToLower(k), "key")
 }
 
 // Value redacts every string inside a decoded JSON value in place: string
