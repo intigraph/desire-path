@@ -23,6 +23,9 @@ func SetNoStore(rule redact.NoStore) {
 	policyMu.Unlock()
 }
 
+// CurrentNoStore returns the no-store rule ingest applies.
+func CurrentNoStore() redact.NoStore { return currentNoStore() }
+
 func currentNoStore() redact.NoStore {
 	policyMu.RLock()
 	defer policyMu.RUnlock()
@@ -66,16 +69,19 @@ func withholdText(fields *source.Fields, sourceName string) *source.Fields {
 // redactStored runs the credential redaction pass over everything of the
 // call that will be stored: the input (kept on desires and recoveries), the
 // error text and every metadata value, tool_response and tool_input included.
-// The count, never the matches, is recorded as redacted_credentials.
+// Inputs, the field and the tool_input metadata member, get the input rules
+// (redact.InputJSON, which adds key= parameters and *key members); the rest
+// gets the response rules. The count, never the matches, is recorded as
+// redacted_credentials.
 func redactStored(fields *source.Fields) *source.Fields {
 	f := *fields
 	total := 0
 	if len(f.ToolInput) > 0 {
-		out, n, ok := redact.JSON(f.ToolInput)
+		out, n, ok := redact.InputJSON(f.ToolInput)
 		if !ok {
 			// Not JSON: redact it as text rather than store it unread.
 			out, n = f.ToolInput, 0
-			if s, m := redact.Text(string(f.ToolInput)); m > 0 {
+			if s, m := redact.InputText(string(f.ToolInput)); m > 0 {
 				out, _ = json.Marshal(s)
 				n = m
 			}
@@ -90,15 +96,19 @@ func redactStored(fields *source.Fields) *source.Fields {
 	if len(fields.Extra) > 0 {
 		f.Extra = make(map[string]json.RawMessage, len(fields.Extra)+1)
 		for key, value := range fields.Extra {
-			out, n, ok := redact.JSON(value)
+			redactJSON, redactText, secretKey := redact.JSON, redact.Text, redact.SecretKey
+			if key == "tool_input" {
+				redactJSON, redactText, secretKey = redact.InputJSON, redact.InputText, redact.InputSecretKey
+			}
+			out, n, ok := redactJSON(value)
 			if !ok {
 				out, n = value, 0
-				if s, m := redact.Text(string(value)); m > 0 {
+				if s, m := redactText(string(value)); m > 0 {
 					out, _ = json.Marshal(s)
 					n = m
 				}
 			}
-			if redact.SecretKey(key) && n == 0 && isNonEmptyString(value) {
+			if secretKey(key) && n == 0 && isNonEmptyString(value) {
 				out, n = json.RawMessage(`"`+redact.Marker+`"`), 1
 			}
 			f.Extra[key] = out

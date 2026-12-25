@@ -236,3 +236,19 @@ func TestInputRulesOnlyApplyToInputs(t *testing.T) {
 		t.Error("key-suffix rule must apply to inputs only")
 	}
 }
+
+func TestInputJSONAppliesInputRules(t *testing.T) {
+	raw := json.RawMessage(`{"command":"x 'https://h/?key=fakeJSONKey1'","sshKey":"fakeJSONKey2","key":"PROJ-1x"}`)
+	out, n, ok := InputJSON(raw)
+	if !ok || n < 3 {
+		t.Fatalf("InputJSON n=%d ok=%v: %s", n, ok, out)
+	}
+	for _, secret := range []string{"fakeJSONKey1", "fakeJSONKey2"} {
+		if strings.Contains(string(out), secret) {
+			t.Errorf("%q kept: %s", secret, out)
+		}
+	}
+	if resp, m, _ := JSON(json.RawMessage(`{"key":"PROJ-1"}`)); m != 0 || string(resp) != `{"key":"PROJ-1"}` {
+		t.Errorf("response rules changed a data key: %s", resp)
+	}
+}

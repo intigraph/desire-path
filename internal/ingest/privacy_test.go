@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/store"
 )
@@ -145,5 +146,40 @@ func TestRedactionCoversFailedInputOnDesire(t *testing.T) {
 	}
 	if !strings.Contains(string(d.ToolInput), "https://example.test") {
 		t.Errorf("command lost: %s", d.ToolInput)
+	}
+}
+
+func TestFailedInputKeyParamsRedactedOnDesire(t *testing.T) {
+	s := newTestStore(t)
+	raw := `{"tool_name":"Bash","session_id":"s1",` +
+		`"tool_input":{"command":"curl 'https://example.test/search?q=a&key=fakeQueryKey42'","sshKey":"fakeMemberKey77"},` +
+		`"error":"exit 1"}`
+	if _, err := Ingest(context.Background(), s, []byte(raw), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	desires, err := s.ListDesires(context.Background(), store.ListOpts{})
+	if err != nil || len(desires) != 1 {
+		t.Fatalf("desires = %d, %v", len(desires), err)
+	}
+	d := desires[0]
+	blob := string(d.ToolInput) + d.Error + string(d.Metadata)
+	for _, secret := range []string{"fakeQueryKey42", "fakeMemberKey77"} {
+		if strings.Contains(blob, secret) {
+			t.Errorf("credential %q kept on desire: %s", secret, blob)
+		}
+	}
+	if !strings.Contains(string(d.ToolInput), "q=a") {
+		t.Errorf("command lost: %s", d.ToolInput)
+	}
+}
+
+func TestPrepareDesireUsesInputRules(t *testing.T) {
+	d := model.Desire{ToolName: "Bash", Source: "claude-code",
+		ToolInput: []byte(`{"command":"x --url 'https://h/?key=fakePrepKey1'","apiKey":"fakePrepKey2"}`)}
+	PrepareDesire(&d)
+	for _, secret := range []string{"fakePrepKey1", "fakePrepKey2"} {
+		if strings.Contains(string(d.ToolInput), secret) {
+			t.Errorf("credential %q kept: %s", secret, d.ToolInput)
+		}
 	}
 }

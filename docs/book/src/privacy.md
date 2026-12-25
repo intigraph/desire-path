@@ -12,7 +12,7 @@ keeps, and who can read it.
 | Where | What text | When |
 |-------|-----------|------|
 | `invocations.metadata.tool_response` | The tool's response | Every call, unless the tool is no-store |
-| `invocations.metadata.tool_input` | The tool's input | Quipu reads only (Quipu MCP tools, and shell calls running `sd`, `st-context`, `cy` or `curl`) |
+| `invocations.metadata.tool_input` | The tool's input | Only calls that match the configured `[entity_use]` reads: a `read_tools` pattern, or a shell call that matches a `read_commands` entry. Both are empty by default, so by default no invocation keeps its input |
 | `desires.tool_input`, `desires.error` | Input and error text | Failed calls |
 | `recoveries.tool_input` | The corrected input | A success that follows a failure |
 
@@ -80,6 +80,11 @@ The pattern set (in `internal/redact`) covers:
   `*secret*`, `*api_key*`, `*credential*`, ...), except usage counters such as
   `input_tokens`;
 - private key blocks (`BEGIN ... PRIVATE KEY`);
+- in stored inputs only (desires' and recoveries' `tool_input` and the kept
+  read `tool_input`), also `key=` parameters and string values under JSON
+  keys ending in `key` (`sshKey`, `private_key`): in a command or query such a
+  value is a credential, while in a response a `key` is often data (an issue
+  key, a sort key) and is left alone;
 - well-known key shapes: AWS access key ids, GitHub and GitLab tokens, Slack
   tokens, `sk-` secret keys, Stripe live/test keys, Google API keys and OAuth
   access tokens, and JWTs.
@@ -120,3 +125,9 @@ tool's row keeps its sizes but no input, error or metadata text, and a
 credential in the input, error or metadata becomes `<redacted>`. A client in
 `store_mode = "remote"` runs ingest itself and sends the already-withheld,
 already-redacted row.
+
+Rows that dp writes itself go through the same step too: the correction
+desires `dp pave-correct` records from a failed call (their error text, and
+the corrected values, which come from the call's input) and desires written
+by the `internal/record` path. The turn-pattern desires of transcript
+analysis carry only tool names and counts.

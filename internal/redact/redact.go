@@ -197,28 +197,34 @@ func InputSecretKey(k string) bool {
 // Value redacts every string inside a decoded JSON value in place: string
 // values under a secret-named key are replaced whole, other strings by Text.
 // It returns the (possibly new) value and the number of replacements.
-func Value(v any) (any, int) {
+func Value(v any) (any, int) { return value(v, Text, SecretKey) }
+
+// InputValue is Value for a stored tool input: it uses InputText and
+// InputSecretKey, so key= parameters and *key members are redacted too.
+func InputValue(v any) (any, int) { return value(v, InputText, InputSecretKey) }
+
+func value(v any, text func(string) (string, int), secret func(string) bool) (any, int) {
 	switch x := v.(type) {
 	case string:
-		return Text(x)
+		return text(x)
 	case []any:
 		total := 0
 		for i := range x {
 			var n int
-			x[i], n = Value(x[i])
+			x[i], n = value(x[i], text, secret)
 			total += n
 		}
 		return x, total
 	case map[string]any:
 		total := 0
 		for k, item := range x {
-			if s, ok := item.(string); ok && SecretKey(k) && s != "" && s != Marker {
+			if s, ok := item.(string); ok && secret(k) && s != "" && s != Marker {
 				x[k] = Marker
 				total++
 				continue
 			}
 			var n int
-			x[k], n = Value(item)
+			x[k], n = value(item, text, secret)
 			total += n
 		}
 		return x, total
@@ -230,6 +236,15 @@ func Value(v any) (any, int) {
 // are returned unchanged. When raw is not valid JSON it is returned as is
 // with ok=false, so the caller can decide not to store it.
 func JSON(raw json.RawMessage) (out json.RawMessage, n int, ok bool) {
+	return rawJSON(raw, Value)
+}
+
+// InputJSON is JSON for a stored tool input: it applies InputValue.
+func InputJSON(raw json.RawMessage) (out json.RawMessage, n int, ok bool) {
+	return rawJSON(raw, InputValue)
+}
+
+func rawJSON(raw json.RawMessage, redactValue func(any) (any, int)) (out json.RawMessage, n int, ok bool) {
 	if len(raw) == 0 {
 		return raw, 0, true
 	}
@@ -239,7 +254,7 @@ func JSON(raw json.RawMessage) (out json.RawMessage, n int, ok bool) {
 	if err := dec.Decode(&v); err != nil {
 		return raw, 0, false
 	}
-	v, n = Value(v)
+	v, n = redactValue(v)
 	if n == 0 {
 		return raw, 0, true
 	}
