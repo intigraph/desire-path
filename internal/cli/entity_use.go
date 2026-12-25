@@ -6,8 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scbrown/desire-path/internal/config"
 	"github.com/scbrown/desire-path/internal/entityuse"
 	"github.com/scbrown/desire-path/internal/legend"
+	"github.com/scbrown/desire-path/internal/readuse"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -30,12 +32,17 @@ count (the number of the job's read calls whose response named the entity).
 It never prints response text, inputs or titles. The database is opened
 read-only and read in short pages, so a running hook is never held up.
 
-A Quipu read is a non-writing Quipu MCP tool, or a shell call whose parsed
-programs include sd, st-context, cy or curl. A row is joined to its job by
-the shanty_agent and shanty_task it was recorded with or, for rows recorded
-before those fields existed, by --jobs: a directory of job records (one JSON
-file per job, with item, name, attempt and usage.sessions[].id). Rows that
-join to no job are counted on stderr and not exported.
+The export is off by default: set enabled = true in the [entity_use] table of
+the config file. That table also says what a read is (read_tools,
+write_tools, read_programs), the work-item id pattern (item_pattern), how a
+task names its item (task_prefixes) and the field paths of a job record
+(job_record). With none of these set, no call is a read.
+
+A row is joined to its job by the job_agent and job_task it was recorded
+with or, for rows recorded before those fields existed, by --jobs: a
+directory of job records (one JSON file per job), which is only read. Rows
+that join to no job are counted on stderr and not exported. dp emits rows;
+the table a consumer loads them into is the consumer's.
 
 The gazetteer is the file 'dp legend-refresh' writes (DP_LEGEND_GAZETTEER);
 its age is not checked here.`,
@@ -48,14 +55,32 @@ its age is not checked here.`,
 func init() {
 	entityUseCmd.Flags().StringVar(&entityUseJobs, "jobs", "", "directory of job records for the session join")
 	entityUseCmd.Flags().StringVar(&entityUseGazetteer, "gazetteer", "", "gazetteer path (default: the legend gazetteer)")
-	entityUseCmd.Flags().StringVar(&entityUseKinds, "kinds", "gazetteer,item", "extractors to run: gazetteer, item, or both")
+	entityUseCmd.Flags().StringVar(&entityUseKinds, "kinds", "", "extractors to run: gazetteer, item, or both (default: gazetteer, plus item when item_pattern is set)")
 	entityUseCmd.Flags().StringVar(&entityUseUntil, "until", "", "only rows recorded before this RFC 3339 time")
 	rootCmd.AddCommand(entityUseCmd)
 }
 
 func runEntityUse(cmd *cobra.Command, _ []string) error {
+	cfg, err := config.LoadFrom(configPath)
+	if err != nil {
+		return err
+	}
+	classifier, err := readuse.New(cfg.EntityUse)
+	if err != nil {
+		return err
+	}
+	if !classifier.Enabled {
+		return fmt.Errorf("entity-use is off; set enabled = true in the [entity_use] table of %s", configPath)
+	}
+	kinds := entityUseKinds
+	if kinds == "" {
+		kinds = "gazetteer"
+		if classifier.ItemPattern() != nil {
+			kinds += ",item"
+		}
+	}
 	gazetteer, items := false, false
-	for _, k := range strings.Split(entityUseKinds, ",") {
+	for _, k := range strings.Split(kinds, ",") {
 		switch strings.TrimSpace(k) {
 		case "gazetteer":
 			gazetteer = true
@@ -64,6 +89,9 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 		default:
 			return fmt.Errorf("unknown --kinds value %q (use gazetteer, item)", k)
 		}
+	}
+	if items && classifier.ItemPattern() == nil {
+		return fmt.Errorf("--kinds item needs item_pattern in the [entity_use] table")
 	}
 	var until time.Time
 	if entityUseUntil != "" {
@@ -86,7 +114,7 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 	jobs := map[string]entityuse.Job{}
 	if entityUseJobs != "" {
 		var err error
-		if jobs, err = entityuse.LoadJobs(entityUseJobs); err != nil {
+		if jobs, err = entityuse.LoadJobs(entityUseJobs, classifier); err != nil {
 			return fmt.Errorf("read job records: %w", err)
 		}
 	}
@@ -103,9 +131,9 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 	var reads, unjoined, joined int
 	sessions := map[string]bool{}
 	counter := entityuse.NewCounter()
-	err = local.ScanReads(cmd.Context(), until, func(r store.ReadRow) error {
+	err = local.ScanReads(cmd.Context(), until, classifier.ReadTools(), classifier.Programs(), func(r store.ReadRow) error {
 		var meta map[string]json.RawMessage
-		if json.Unmarshal(r.Metadata, &meta) != nil || !entityuse.IsQuipuRead(r.ToolName, meta) {
+		if json.Unmarshal(r.Metadata, &meta) != nil || !entityuse.IsRead(classifier, r.ToolName, meta) {
 			return nil
 		}
 		response, ok := meta["tool_response"]
@@ -115,7 +143,7 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 		reads++
 		job, ok := jobs[r.InstanceID]
 		if !ok {
-			job, ok = entityuse.JobFromMetadata(meta)
+			job, ok = entityuse.JobFromMetadata(meta, classifier)
 		}
 		if !ok {
 			unjoined++
@@ -125,7 +153,7 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 		sessions[job.JobID] = true
 		text := entityuse.ResponseText(response)
 		var found []entityuse.Entity
-		for _, e := range entityuse.Extract(g, text) {
+		for _, e := range entityuse.Extract(g, classifier.ItemPattern(), text) {
 			if e.Type == "item" && !items || e.Type != "item" && !gazetteer {
 				continue
 			}

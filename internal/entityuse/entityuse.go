@@ -3,12 +3,13 @@
 // response text, no input, no title ever leaves this package.
 //
 // Two extractors run over each response: the legend gazetteer (labels of
-// governed Quipu classes, the matcher `dp signpost` uses) and the work-item
-// id rule of the transcript-side entity_use table, so both sources name
-// items the same way.
+// governed Quipu classes, the matcher `dp signpost` uses) and a configured
+// work-item id pattern. dp only exports rows; the table they land in belongs
+// to the consumer.
 package entityuse
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -17,10 +18,10 @@ import (
 	"strings"
 
 	"github.com/scbrown/desire-path/internal/legend"
+	"github.com/scbrown/desire-path/internal/readuse"
 )
 
-// Row is one exported (seed, attempt, entity) row. Column names follow the
-// transcript-side entity_use table so the two can be unioned.
+// Row is one exported (seed, attempt, entity) row.
 type Row struct {
 	Seed       string `json:"seed"`
 	JobID      string `json:"job_id"`
@@ -39,69 +40,98 @@ type Job struct {
 	Seed, JobID, Attempt string
 }
 
-// LoadJobs reads job records (one JSON file per job, as the job controller
-// writes them) and maps each recorded session id to its job.
-func LoadJobs(dir string) (map[string]Job, error) {
+// LoadJobs reads job records (one JSON file per job) and maps each recorded
+// session id to its job. The field paths come from the classifier's
+// JobRecord configuration. The records are only read.
+func LoadJobs(dir string, c *readuse.Classifier) (map[string]Job, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
+	f := c.JobRecord
 	out := map[string]Job{}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
-		var rec struct {
-			Name    string          `json:"name"`
-			Item    string          `json:"item"`
-			Attempt json.RawMessage `json:"attempt"`
-			Usage   struct {
-				Sessions []struct {
-					ID string `json:"id"`
-				} `json:"sessions"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(b, &rec) != nil || rec.Item == "" {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		var rec any
+		if dec.Decode(&rec) != nil {
 			continue
 		}
-		job := Job{Seed: rec.Item, JobID: rec.Name, Attempt: rawScalar(rec.Attempt)}
-		for _, s := range rec.Usage.Sessions {
-			if s.ID != "" {
-				out[s.ID] = job
+		job := Job{Seed: first(rec, f.Seed), JobID: first(rec, f.JobID), Attempt: first(rec, f.Attempt)}
+		if job.Seed == "" {
+			continue
+		}
+		for _, v := range lookup(rec, f.Sessions) {
+			if id := scalar(v); id != "" {
+				out[id] = job
 			}
 		}
 	}
 	return out, nil
 }
 
-func rawScalar(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+// lookup returns the values at a dotted path; a segment ending in [] iterates
+// an array.
+func lookup(v any, path string) []any {
+	if path == "" {
+		return []any{v}
 	}
-	var n json.Number
-	if json.Unmarshal(raw, &n) == nil {
-		return n.String()
+	seg, rest, _ := strings.Cut(path, ".")
+	iter := strings.HasSuffix(seg, "[]")
+	if seg = strings.TrimSuffix(seg, "[]"); seg != "" {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		if v, ok = m[seg]; !ok {
+			return nil
+		}
+	}
+	if !iter {
+		return lookup(v, rest)
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	var out []any
+	for _, e := range arr {
+		out = append(out, lookup(e, rest)...)
+	}
+	return out
+}
+
+func first(v any, path string) string {
+	for _, x := range lookup(v, path) {
+		if s := scalar(x); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func scalar(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
 	}
 	return ""
 }
 
 // JobFromMetadata is the join for rows recorded with job attribution
-// (shanty_agent, shanty_task). The task is the job kind followed by the item.
-func JobFromMetadata(meta map[string]json.RawMessage) (Job, bool) {
-	agent, task := str(meta["shanty_agent"]), str(meta["shanty_task"])
+// (job_agent, job_task). The seed is the task without its configured prefix.
+func JobFromMetadata(meta map[string]json.RawMessage, c *readuse.Classifier) (Job, bool) {
+	agent, task := str(meta["job_agent"]), str(meta["job_task"])
 	if task == "" {
 		return Job{}, false
 	}
-	seed := task
-	for _, kind := range []string{"eph-task-", "eph-review-"} {
-		if strings.HasPrefix(seed, kind) {
-			seed = strings.TrimPrefix(seed, kind)
-			break
-		}
-	}
-	return Job{Seed: seed, JobID: agent}, true
+	return Job{Seed: c.Seed(task), JobID: agent}, true
 }
 
 func str(raw json.RawMessage) string {
@@ -110,37 +140,12 @@ func str(raw json.RawMessage) string {
 	return s
 }
 
-// quipuWrites are name fragments of Quipu MCP tools that change the graph or
-// its configuration. A call to one of them is not a read.
-var quipuWrites = []string{
-	"import", "knot", "retract", "_set", "update", "apply", "decide", "commit",
-	"promote", "create", "write", "accept", "reject", "freeze", "thaw", "label",
-	"load_ontology", "propose", "backfill", "episode", "stage", "share", "store",
-	"align", "merge", "mapping",
-}
-
-// IsQuipuRead reports whether a stored call is a Quipu read: a non-writing
-// Quipu MCP tool, or a shell call whose parsed programs include sd,
-// st-context, cy or curl.
-func IsQuipuRead(toolName string, meta map[string]json.RawMessage) bool {
-	lower := strings.ToLower(toolName)
-	if strings.HasPrefix(lower, "mcp") && strings.Contains(lower, "quipu") {
-		for _, w := range quipuWrites {
-			if strings.Contains(lower, w) {
-				return false
-			}
-		}
-		return true
-	}
+// IsRead reports whether a stored call is a Quipu read, by the same
+// classifier ingest used to keep its input.
+func IsRead(c *readuse.Classifier, toolName string, meta map[string]json.RawMessage) bool {
 	var argv0 []string
 	_ = json.Unmarshal(meta["command_argv0"], &argv0)
-	for _, name := range argv0 {
-		switch name {
-		case "sd", "st-context", "cy", "curl":
-			return true
-		}
-	}
-	return false
+	return c.IsRead(toolName, argv0)
 }
 
 // maxText bounds the text read from one response.
@@ -186,21 +191,20 @@ func appendText(b *strings.Builder, raw json.RawMessage, depth int) {
 	}
 }
 
-// itemID is the candidate form of a work-item id. The surrounding-character
-// rule (not after [\w/.-], not before [\w-]) is checked by hand because Go's
-// regexp has no lookaround.
-var itemID = regexp.MustCompile(`aegis-[a-z0-9]{2,6}(?:\.[0-9]+)*`)
-
 func idByte(b byte) bool {
 	return b == '_' || b == '-' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
-// ItemIDs returns the work-item ids a text names, with the transcript-side
-// rule (?<![\w/.-])(aegis-[a-z0-9]{2,6}(?:\.\d+)*)(?![\w-]), in text order
-// and with repeats.
-func ItemIDs(text string) []string {
+// ItemIDs returns the work-item ids a text names with the configured
+// pattern, in text order and with repeats. A match must not follow
+// [\w/.-] or precede [\w-]; Go's regexp has no lookaround, so the rule is
+// checked by hand. A nil pattern finds nothing.
+func ItemIDs(re *regexp.Regexp, text string) []string {
+	if re == nil {
+		return nil
+	}
 	var out []string
-	for _, loc := range itemID.FindAllStringIndex(text, -1) {
+	for _, loc := range re.FindAllStringIndex(text, -1) {
 		start, end := loc[0], loc[1]
 		if start > 0 {
 			if p := text[start-1]; idByte(p) || p == '/' || p == '.' {
@@ -229,7 +233,7 @@ type Entity struct{ ID, Type string }
 
 // Extract returns the distinct entities one response text names: gazetteer
 // entities by IRI with their class, and work items as item:<id>.
-func Extract(g *legend.Gazetteer, text string) []Entity {
+func Extract(g *legend.Gazetteer, items *regexp.Regexp, text string) []Entity {
 	seen := map[Entity]bool{}
 	var out []Entity
 	add := func(e Entity) {
@@ -243,7 +247,7 @@ func Extract(g *legend.Gazetteer, text string) []Entity {
 			add(Entity{ID: e.IRI, Type: e.Type})
 		}
 	}
-	for _, id := range ItemIDs(text) {
+	for _, id := range ItemIDs(items, text) {
 		add(Entity{ID: "item:" + id, Type: "item"})
 	}
 	return out
@@ -265,7 +269,7 @@ func (c *Counter) Add(job Job, entities []Entity) {
 	}
 }
 
-// Rows returns the rows sorted by seed, job, entity.
+// Rows returns the rows sorted by seed, job, attempt, entity and type.
 func (c *Counter) Rows() []Row {
 	out := make([]Row, 0, len(c.rows))
 	for k, n := range c.rows {
@@ -279,7 +283,13 @@ func (c *Counter) Rows() []Row {
 		if a.JobID != b.JobID {
 			return a.JobID < b.JobID
 		}
-		return a.Entity < b.Entity
+		if a.Attempt != b.Attempt {
+			return a.Attempt < b.Attempt
+		}
+		if a.Entity != b.Entity {
+			return a.Entity < b.Entity
+		}
+		return a.EntityType < b.EntityType
 	})
 	return out
 }

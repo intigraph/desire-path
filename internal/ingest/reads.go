@@ -2,59 +2,46 @@ package ingest
 
 import (
 	"encoding/json"
-	"os"
 	"regexp"
 	"strings"
 
+	"github.com/scbrown/desire-path/internal/readuse"
 	"github.com/scbrown/desire-path/internal/source"
 )
-
-// readPrograms are the Bash programs whose input names what a Quipu read
-// targeted: the item shown, the query asked, the URL fetched.
-var readPrograms = map[string]bool{"sd": true, "st-context": true, "cy": true, "curl": true}
 
 // maxReadInputBytes bounds a kept input. Read inputs are small (a query or a
 // command line); anything larger is recorded as omitted rather than stored.
 const maxReadInputBytes = 64 << 10
 
-// IsQuipuTool reports whether a tool name is a Quipu MCP tool, whichever
-// server exposes it (mcp__quipu__*, mcp__<server>__quipu_*).
-func IsQuipuTool(name string) bool {
-	return strings.HasPrefix(name, "mcp__") && strings.Contains(strings.ToLower(name), "quipu")
-}
+// reads is the read classifier ingest uses. The CLI sets it from the
+// [entity_use] configuration; the neutral default classifies no call as a
+// read.
+var reads = readuse.Default()
 
-// IsReadCall reports whether a call is a Quipu read whose input dp keeps: a
-// Quipu MCP tool, or a shell command whose parsed programs include sd,
-// st-context, cy or curl. argv0 is the command_argv0 bashEvidence recorded.
-func IsReadCall(toolName string, argv0 []string) bool {
-	if IsQuipuTool(toolName) {
-		return true
+// SetReadUse sets the read classifier; nil restores the default.
+func SetReadUse(c *readuse.Classifier) {
+	if c == nil {
+		c = readuse.Default()
 	}
-	for _, name := range argv0 {
-		if readPrograms[name] {
-			return true
-		}
-	}
-	return false
+	reads = c
 }
 
 // readEvidence copies fields and adds, in metadata only:
 //
-//   - shanty_agent and shanty_task, from the hook process environment, so a
-//     row names the job and task it came from without a join;
-//   - tool_input, for Quipu reads only (IsReadCall), so the read's target is
+//   - job_agent and job_task, from the configured environment variables of
+//     the hook process, so a row names the job and task it came from;
+//   - tool_input, for Quipu reads only (the shared classifier), so the read's target is
 //     not lost. It is kept exactly like tool_response: in the local store,
 //     never sent anywhere by ingest.
 //
 // Every other call's input is still dropped.
 func readEvidence(fields *source.Fields) *source.Fields {
-	agent := boundedEnv("SHANTY_AGENT")
-	task := boundedEnv("SHANTY_TASK")
+	agent, task := reads.Attribution()
 	var argv0 []string
 	if raw, ok := fields.Extra["command_argv0"]; ok {
 		_ = json.Unmarshal(raw, &argv0)
 	}
-	keep := len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && IsReadCall(fields.ToolName, argv0)
+	keep := len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && reads.IsRead(fields.ToolName, argv0)
 	// An input that is not JSON would make the whole row unstorable.
 	keep = keep && json.Valid(fields.ToolInput)
 	if agent == "" && task == "" && !keep {
@@ -66,10 +53,10 @@ func readEvidence(fields *source.Fields) *source.Fields {
 		f.Extra[key] = value
 	}
 	if agent != "" {
-		f.Extra["shanty_agent"], _ = json.Marshal(agent)
+		f.Extra["job_agent"], _ = json.Marshal(agent)
 	}
 	if task != "" {
-		f.Extra["shanty_task"], _ = json.Marshal(task)
+		f.Extra["job_task"], _ = json.Marshal(task)
 	}
 	if keep {
 		if len(fields.ToolInput) > maxReadInputBytes {
@@ -82,13 +69,14 @@ func readEvidence(fields *source.Fields) *source.Fields {
 }
 
 // credential matches the places a read's input can carry a secret: an
-// authorization, cookie, token or key header; curl's -u/--user; and secret
-// query or form parameters. Only the value is replaced. A read's target (the
-// item, the query, the URL path) is never in these positions.
+// authorization, cookie, private-token, token or key header; curl's -u/--user,
+// -b/--cookie and --oauth2-bearer; and secret query or form parameters, bare
+// or quoted. Only the value is replaced. A read's target (the item, the query,
+// the URL path) is never in these positions.
 var credential = regexp.MustCompile(`(?i)` +
-	`((?:authorization|proxy-authorization|cookie|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\]+` +
-	`|((?:^|\s)(?:-u|--user)\s*['"]?)[^\s'"\\]+` +
-	`|([?&;\s](?:access_token|token|api_key|apikey|key|secret|password|passwd|pwd)=)[^&\s'"\\]+`)
+	`((?:authorization|proxy-authorization|cookie|private-token|[a-z0-9-]*-(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\;]+(?:;\s*[^\s'"\\;]+)*;?` +
+	`|((?:^|\s)(?:-u|--user|-b|--cookie|--oauth2-bearer)(?:\s+|=)?)(?:'[^']*'|"[^"]*"|[^\s'"\\]+)` +
+	`|([?&;\s'"](?:access_token|private_token|token|api_key|apikey|key|secret|password|passwd|pwd)=)[^&\s'"\\]+`)
 
 // redactInput replaces credential values in every string of a kept input.
 // The input is valid JSON (checked by the caller); if it cannot be rewritten
@@ -136,14 +124,4 @@ func secretKey(k string) bool {
 		}
 	}
 	return false
-}
-
-// boundedEnv reads an attribution variable. These are declared labels, not
-// authentication; an implausibly long value is dropped rather than stored.
-func boundedEnv(key string) string {
-	v := strings.TrimSpace(os.Getenv(key))
-	if len(v) > 200 {
-		return ""
-	}
-	return v
 }
