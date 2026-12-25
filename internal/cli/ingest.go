@@ -169,6 +169,10 @@ func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
 	return fields, nil
 }
 
+// ingestFields stores one call: extraction is done, the privacy steps and
+// the write are ahead. A variable so a test can stall it.
+var ingestFields = ingest.IngestFields
+
 // doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
 // marks the run recorded as soon as the record is in the store, before the
 // metrics push.
@@ -195,7 +199,7 @@ func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) 
 	if h != nil {
 		ctx = ingest.OnInvocationStored(ctx, h.markInvocationStored)
 	}
-	inv, err := ingest.IngestFields(ctx, s, fields, sourceName)
+	inv, err := ingestFields(ctx, s, fields, sourceName)
 	if err != nil {
 		reportMetrics(s, sourceName, started, 1)
 		return nil, err

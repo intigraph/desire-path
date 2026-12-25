@@ -391,9 +391,11 @@ func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 	}
 }
 
-// Credential redaction runs inside the hook, so a slow redaction pass counts
-// against the one total limit: the call passes within the limit, nothing is
-// written to stdout, no row is stored, and the miss is counted as a timeout.
+// Credential redaction runs inside the hook (inside ingest.IngestFields,
+// before the write; the ingest package's tests prove that part), so a slow
+// redaction pass counts against the one total limit: the call passes within
+// the limit, nothing is written to stdout, no row is stored, and the miss is
+// counted as a timeout.
 func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	codexHookEnv(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", "/work")
@@ -402,14 +404,15 @@ func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	// limit: the abandoned run must not write into the test's directory
 	// while it is being removed.
 	entered := make(chan struct{}, 1)
-	restore := ingest.SetRedactionStall(func() {
+	oldIngest := ingestFields
+	ingestFields = func(context.Context, store.Store, *source.Fields, string) (model.Invocation, error) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
 		select {}
-	})
-	defer restore()
+	}
+	defer func() { ingestFields = oldIngest }()
 
 	started := time.Now()
 	out, err := runIngestHook(t, "claude-code", claudeHookPayload)
