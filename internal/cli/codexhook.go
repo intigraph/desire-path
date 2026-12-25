@@ -30,6 +30,13 @@ func fitCodexRolloutWait(limit time.Duration) {
 // the hook's total time limit (see runHook) and marks the run recorded once
 // the row is written. Errors carry the miss reason they are counted under.
 func recordCodexToolUse(h *hookRun, limit time.Duration, raw []byte) error {
+	if spoolOn() {
+		err := spoolCall(raw, "codex")
+		if err == nil {
+			h.markRecorded()
+		}
+		return err
+	}
 	fitCodexRolloutWait(limit)
 	inv, err := doIngestHook(h, raw, "codex", time.Now())
 	if err == nil && inv != nil {

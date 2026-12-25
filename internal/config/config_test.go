@@ -171,8 +171,8 @@ func TestSetInvalidStoreMode(t *testing.T) {
 
 func TestValidKeys(t *testing.T) {
 	keys := ValidKeys()
-	if len(keys) != 13 {
-		t.Fatalf("expected 13 keys, got %d", len(keys))
+	if len(keys) != 14 {
+		t.Fatalf("expected 14 keys, got %d", len(keys))
 	}
 	// Verify sorted order.
 	for i := 1; i < len(keys); i++ {

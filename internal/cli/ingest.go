@@ -83,6 +83,13 @@ func runIngestCommand(stderr io.Writer, ingestSource, verb string) error {
 		} else if !signalled {
 			h.armNow()
 		}
+		if !h.passThrough.Load() && !jsonOutput && spoolOn() {
+			if err := spoolCall(raw, ingestSource); err != nil {
+				return err
+			}
+			h.markRecorded()
+			return nil
+		}
 		if ingestSource == "codex" {
 			fitCodexRolloutWait(limit)
 		}
@@ -129,10 +136,9 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 	return doIngestHook(nil, raw, sourceName, started)
 }
 
-// doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
-// marks the run recorded as soon as the record is in the store, before the
-// metrics push.
-func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
+// extractCall reads the fields of one call. They are nil when the call is not
+// to be recorded because its tool is not on the track_tools allowlist.
+func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)
@@ -159,6 +165,17 @@ func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) 
 		if !allowed {
 			return nil, nil
 		}
+	}
+	return fields, nil
+}
+
+// doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
+// marks the run recorded as soon as the record is in the store, before the
+// metrics push.
+func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
+	fields, err := extractCall(raw, sourceName)
+	if err != nil || fields == nil {
+		return nil, err
 	}
 
 	var s store.Store

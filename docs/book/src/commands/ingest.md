@@ -168,7 +168,7 @@ call passes: dp exits 0, writes nothing to stdout, and reports the reason in one
 stderr line. The miss is counted under one reason from a fixed set: `timeout`,
 `store_busy`, `store_unavailable`, `store_migrating`, `remote_unreachable`,
 `input_unreadable`, `payload_invalid`, `panic`, `partial`, `adoption_abandoned`,
-`other`. [`dp stats`](stats.md) shows the counts.
+`spool_full`, `spool_unavailable`, `other`. [`dp stats`](stats.md) shows the counts.
 
 The count is one line appended to `hook-misses.log` next to the database
 (`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
@@ -189,6 +189,37 @@ the limit, never raise it above the total. Waits inside the hook (the store's
 busy timeout, remote and metrics requests) are all cut off by the total, and
 the wait for a Codex rollout record ends early enough to write the row with an
 unknown outcome rather than miss it.
+
+### Hook spool
+
+By default the hook itself writes the record, so a slow or locked store uses up
+its time limit and the call is missed. With `hook_spool` on, the hook only puts
+the call down as one file and returns. A process of its own, [`dp drain`](drain.md),
+then does the slow part: it redacts the call and writes it to the store. A slow
+store delays a record, but does not lose it.
+
+```bash
+dp config hook_spool true     # or DP_HOOK_SPOOL=1
+```
+
+The files are in `hook-spool` next to the database (`~/.dp/hook-spool` by
+default). Until the drain has stored it, a waiting file holds the call as the
+harness gave it, **before redaction**. The folder and its files can be read by
+the owner only, and a file is removed as soon as its call is stored, normally
+within a second. Leave the spool off if even that is too much.
+
+- A record keeps the time of the call, its ID, and the `DP_*` variables of its
+  own hook. A call that was stored, but whose file could not be removed, is not
+  stored twice.
+- While the store cannot be used, calls wait. A call that has waited for a day
+  is given up and counted as a miss.
+- With 20,000 calls or 512 MB waiting, a new call is counted as `spool_full`. A
+  call that cannot be put down is counted as `spool_unavailable`.
+- [`dp stats`](stats.md) shows how many calls wait, and how old the oldest is.
+- The drain migrates the store if it has to, since no hook waits for it.
+
+`--json` and a payload piped in by hand do not use the spool. After turning it
+off, run `dp drain` once to store what still waits.
 
 ### Creating and migrating the store
 

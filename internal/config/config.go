@@ -33,6 +33,8 @@ type Config struct {
 	TurnLengthThreshold int      `toml:"turn_length_threshold,omitempty" json:"turn_length_threshold,omitempty"`
 	AutoCorrect         bool     `toml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
 	HookTimeLimit       string   `toml:"hook_time_limit,omitempty" json:"hook_time_limit,omitempty"`
+	// HookSpool lets a tool-call hook only put the call down; dp drain stores it.
+	HookSpool bool `toml:"hook_spool,omitempty" json:"hook_spool,omitempty"`
 	// NoStore are extra tool-name glob patterns (or "source:<name>") whose
 	// calls are stored without input, response or error text.
 	NoStore []string `toml:"no_store,omitempty" json:"no_store,omitempty"`
@@ -118,6 +120,7 @@ var validKeys = map[string]bool{
 	"store_mode":              true,
 	"remote_url":              true,
 	"turn_length_threshold":   true,
+	"hook_spool":              true,
 	"hook_time_limit":         true,
 	"no_store":                true,
 	"no_store_defaults":       true,
@@ -126,7 +129,7 @@ var validKeys = map[string]bool{
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "response_retention_days", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_spool", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "response_retention_days", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -249,6 +252,11 @@ func (c *Config) Get(key string) (string, error) {
 			return "true", nil
 		}
 		return "false", nil
+	case "hook_spool":
+		if c.HookSpool {
+			return "true", nil
+		}
+		return "false", nil
 	case "db_path":
 		return c.DBPath, nil
 	case "default_source":
@@ -312,6 +320,15 @@ func (c *Config) Set(key, value string) error {
 			c.AutoCorrect = false
 		default:
 			return fmt.Errorf("auto_correct must be true or false, got %q", value)
+		}
+	case "hook_spool":
+		switch value {
+		case "true", "1", "on":
+			c.HookSpool = true
+		case "false", "0", "off", "":
+			c.HookSpool = false
+		default:
+			return fmt.Errorf("hook_spool must be true or false, got %q", value)
 		}
 	case "db_path":
 		c.DBPath = value

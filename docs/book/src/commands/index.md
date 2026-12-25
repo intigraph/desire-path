@@ -12,6 +12,7 @@ Commands for capturing tool call data from AI coding tools.
 - **init** - Set up integration with AI coding tools
 - **[migrate](migrate.md)** - Create the local store or bring it to the current schema
 - **[prune](prune.md)** - Drop stored response text older than the retention
+- **[drain](drain.md)** - Store the tool calls that hooks have put down
 
 ### Orientation
 
