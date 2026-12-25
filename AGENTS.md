@@ -331,8 +331,13 @@ text (`store.ResponseKeys`) from invocations' and desires' metadata older than
 and `response_pruned`. It uses existing columns only: no migration. It never
 runs in a hook. When `[entity_use]` is enabled it requires the export mark
 `<db>.entity-use.json`, which a finished `dp entity-use` writes, to reach the
-cutoff, and leaves invocations past the mark's rowid alone. `--vacuum` is
-separate and explicit.
+cutoff, and leaves invocations past the mark's rowid alone. It walks each
+table by rowid range (`prunePage` rowids a page, up to `max(rowid)`), never by
+matching rows, so a page reads at most 500 rows even when none match; each page
+is read and rewritten in one `BEGIN IMMEDIATE` transaction, with `prunePause`
+(50 ms) between pages so waiting hooks get the lock. `--dry-run` walks the same
+pages through `store.NewReadOnly`: it never creates, migrates or writes the
+database. `--vacuum` is separate and explicit.
 
 ### Signpost event retention
 

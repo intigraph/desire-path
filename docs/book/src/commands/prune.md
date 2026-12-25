@@ -29,6 +29,18 @@ dp prune --vacuum       # drop it and shrink the file
 `--days N` overrides the setting for one run. No hook prunes: only this
 command does. Run it by hand or from a scheduled job.
 
+`--dry-run` opens the database read-only: it writes nothing, never migrates
+the database and never creates a missing one (a missing database is an
+error). It works on a read-only copy.
+
+## Hooks keep running
+
+A prune walks each table in pages of 500 row numbers, up to the last row,
+whether or not the rows in a page match; a dry run walks the same pages. A
+page is read and rewritten in one short transaction, and the prune rests
+50 ms between pages, so a hook that writes meanwhile waits for at most one
+page.
+
 ## Order with the entity-use export
 
 [`dp entity-use`](entity-use.md) reads the stored responses, so a prune

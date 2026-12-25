@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,120 @@ func TestPruneResponsesNeedsCutoff(t *testing.T) {
 	s := newTestStore(t)
 	if _, err := s.PruneResponses(context.Background(), PruneOptions{}); err == nil {
 		t.Error("prune with no cutoff accepted")
+	}
+}
+
+// fillInvocations writes n invocations in one transaction; meta(i) gives the
+// metadata and old(i) whether the row is before the cutoff.
+func fillInvocations(t *testing.T, s *SQLiteStore, n int, cutoff time.Time, meta func(i int) string, old func(i int) bool) {
+	t.Helper()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		at := cutoff.Add(time.Hour)
+		if old(i) {
+			at = cutoff.Add(-time.Hour)
+		}
+		if _, err := tx.Exec(`INSERT INTO invocations (id, source, tool_name, timestamp, metadata) VALUES (?, 's', 't', ?, ?)`,
+			fmt.Sprintf("i%05d", i), at.UTC().Format(time.RFC3339Nano), meta(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countPageReads records each page read of the walk until the test ends.
+func countPageReads(t *testing.T) *[][3]int64 {
+	t.Helper()
+	var reads [][3]int64
+	prunePause = 0
+	prunePageRead = func(table string, lo, hi int64) {
+		if table == "invocations" {
+			reads = append(reads, [3]int64{lo, hi, 0})
+		}
+	}
+	t.Cleanup(func() { prunePause = 50 * time.Millisecond; prunePageRead = nil })
+	return &reads
+}
+
+// A table where nothing matches is read in short rowid ranges up to its last
+// rowid, never in one read through the whole table, in a dry run too.
+func TestPruneNoMatchReadsShortPages(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	cutoff := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	const n = 2600
+	fillInvocations(t, s, n, cutoff, func(int) string { return `{"turn":1}` }, func(int) bool { return true })
+	reads := countPageReads(t)
+	for _, dry := range []bool{true, false} {
+		*reads = nil
+		res, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff, DryRun: dry})
+		if err != nil || res.Invocations != 0 {
+			t.Fatalf("dry=%v: %+v, %v; want nothing pruned", dry, res, err)
+		}
+		want := (n + prunePage - 1) / prunePage
+		if len(*reads) != want {
+			t.Fatalf("dry=%v: %d page reads, want %d", dry, len(*reads), want)
+		}
+		var next int64
+		for _, r := range *reads {
+			if r[0] != next || r[1]-r[0] > prunePage || r[1] <= r[0] {
+				t.Fatalf("dry=%v: page (%d, %d], want a range from %d of at most %d rowids", dry, r[0], r[1], next, prunePage)
+			}
+			next = r[1]
+		}
+		if next != n {
+			t.Fatalf("dry=%v: walk ended at rowid %d, want %d", dry, next, n)
+		}
+	}
+}
+
+// Across many pages, prune drops exactly the rows that match and the dry run
+// counts the same rows.
+func TestPruneDropsExactlyWhatMatched(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	cutoff := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	const n = 1700
+	meta := func(i int) string {
+		if i%3 == 0 {
+			return `{"turn":1}`
+		}
+		return `{"tool_response":"secret","turn":1}`
+	}
+	old := func(i int) bool { return i%2 == 0 }
+	match := func(i int) bool { return old(i) && i%3 != 0 }
+	fillInvocations(t, s, n, cutoff, meta, old)
+	want := 0
+	for i := 0; i < n; i++ {
+		if match(i) {
+			want++
+		}
+	}
+	countPageReads(t)
+	dry, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff, DryRun: true})
+	if err != nil || dry.Invocations != want {
+		t.Fatalf("dry run = %+v, %v; want %d", dry, err, want)
+	}
+	res, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff})
+	if err != nil || res.Invocations != want || res != dry {
+		t.Fatalf("prune = %+v, %v; want %d and the dry run's %+v", res, err, want, dry)
+	}
+	for i := 0; i < n; i++ {
+		m := pruneMeta(t, s, "invocations", fmt.Sprintf("i%05d", i))
+		_, hasText := m["tool_response"]
+		_, wasPruned := m["response_pruned"]
+		keep := i%3 != 0 && !match(i)
+		if hasText != keep || wasPruned != match(i) {
+			t.Fatalf("row %d: match=%v, tool_response kept=%v (want %v), response_pruned=%v", i, match(i), hasText, keep, wasPruned)
+		}
+	}
+	again, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff})
+	if err != nil || again.Invocations != 0 {
+		t.Fatalf("second prune = %+v, %v; want nothing", again, err)
 	}
 }

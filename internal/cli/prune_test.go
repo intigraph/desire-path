@@ -210,3 +210,55 @@ func TestAdvanceExportMarkNeverMovesBack(t *testing.T) {
 		t.Errorf("mark = %+v, %v, %v", m, ok, err)
 	}
 }
+
+// A dry run opens the store read-only: on a read-only copy it succeeds and
+// leaves the file byte for byte as it was.
+func TestPruneDryRunLeavesReadOnlyCopyUntouched(t *testing.T) {
+	f := newPruneFixture(t)
+	if err := os.Chmod(f.db, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.db, 0o644) }) //nolint:errcheck // cleanup
+	before, err := os.ReadFile(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.writeConfig("response_retention_days = 30\n")
+	out, err := f.run("--dry-run")
+	if err != nil {
+		t.Fatalf("dry run on a read-only copy: %v", err)
+	}
+	if !strings.Contains(out, "Would drop") || !strings.Contains(out, "1 invocations") {
+		t.Errorf("dry run output = %q", out)
+	}
+	after, err := os.ReadFile(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("dry run changed the database file")
+	}
+	entries, err := os.ReadDir(filepath.Dir(f.db))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "dp.db-") {
+			t.Errorf("dry run left %s", e.Name())
+		}
+	}
+}
+
+// A dry run never creates a missing database; it says so.
+func TestPruneDryRunMissingDatabase(t *testing.T) {
+	f := newPruneFixture(t)
+	f.db = filepath.Join(filepath.Dir(f.db), "absent", "dp.db")
+	f.writeConfig("response_retention_days = 30\n")
+	_, err := f.run("--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "does not create") {
+		t.Fatalf("dry run on a missing database: %v; want a clear error", err)
+	}
+	if _, err := os.Stat(filepath.Dir(f.db)); !os.IsNotExist(err) {
+		t.Errorf("dry run created %s", filepath.Dir(f.db))
+	}
+}

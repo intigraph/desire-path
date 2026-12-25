@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/scbrown/desire-path/internal/config"
@@ -127,9 +129,9 @@ func runPrune(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	s, err := store.New(dbPath)
+	s, err := openPruneStore(dbPath, pruneDryRun)
 	if err != nil {
-		return fmt.Errorf("open store: %w", err)
+		return err
 	}
 	defer s.Close()
 	ctx := cmd.Context()
@@ -155,6 +157,29 @@ func runPrune(cmd *cobra.Command, _ []string) error {
 	}
 	printPruneReport(out, report)
 	return nil
+}
+
+// openPruneStore opens the store for a prune. A dry run opens it read-only:
+// it neither creates a missing database nor migrates one.
+func openPruneStore(path string, dryRun bool) (*store.SQLiteStore, error) {
+	if !dryRun {
+		s, err := store.New(path)
+		if err != nil {
+			return nil, fmt.Errorf("open store: %w", err)
+		}
+		return s, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("no database at %s: a dry run does not create one", path)
+		}
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	s, err := store.NewReadOnly(path)
+	if err != nil {
+		return nil, fmt.Errorf("open store read-only for a dry run (run dp migrate first if the schema is old): %w", err)
+	}
+	return s, nil
 }
 
 func writePruneJSON(w io.Writer, v any) error {
