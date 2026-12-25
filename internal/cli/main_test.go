@@ -37,6 +37,8 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("HOME", home); err != nil {
 		panic("cannot isolate HOME: " + err.Error())
 	}
+	// dbPath took its default from the real HOME before this ran.
+	dbPath = filepath.Join(home, ".dp", "desires.db")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

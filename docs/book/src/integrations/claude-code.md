@@ -28,6 +28,13 @@ Both events use the same ingest path. Errors become failure patterns; successful
 calls remain invocations. `record` is a deprecated compatibility command.
 `--track-all` is no longer an installation flag: ingestion captures both outcomes.
 
+Hooks never create or migrate the store; `dp init`, `dp migrate` and
+ordinary non-hook commands do. With this manual setup run `dp migrate` once
+after installing, and again after an upgrade with a new migration (or any
+ordinary command once): until then calls are counted as `store_migrating`
+misses and nothing is recorded. See
+[Creating and migrating the store](../commands/ingest.md#creating-and-migrating-the-store).
+
 ## Verify capture
 
 First run the [isolated fixture](../getting-started.md#first-success-in-three-commands)

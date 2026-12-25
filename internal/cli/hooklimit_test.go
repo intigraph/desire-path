@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -434,5 +435,84 @@ func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("a call cut off before redaction finished was stored: rows=%+v err=%v", rows, err)
+	}
+}
+
+// A hook on a store that does not exist yet, or needs a migration, returns
+// within its limit, counts store_migrating, stores nothing and leaves the
+// store as it was. The next ordinary command creates or migrates it, and the
+// next hook records.
+func TestHookNeverCreatesOrMigratesTheStore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"missing", func(t *testing.T) {
+			if err := os.Remove(dbPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"older schema", func(t *testing.T) {
+			db, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`UPDATE schema_version SET version = version - 1`); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexHookEnv(t)
+			t.Setenv("CLAUDE_PROJECT_DIR", "/work")
+			t.Setenv("DP_HOOK_TIME_LIMIT", "300ms")
+			tc.setup(t)
+			before, _ := os.ReadFile(dbPath)
+
+			started := time.Now()
+			out, err := runIngestHook(t, "claude-code", claudeHookPayload)
+			if took := time.Since(started); took > 300*time.Millisecond+hookTestMargin {
+				t.Fatalf("hook held the call for %v", took)
+			}
+			if err != nil || out != "" {
+				t.Fatalf("hook must exit 0 with no stdout: err=%v stdout=%q", err, out)
+			}
+			if st := hookMisses(t); st.Total != 1 || st.ByReason[missStoreMigrating] != 1 {
+				t.Fatalf("misses = %+v", st)
+			}
+			if _, err := os.Stat(dbPath); tc.name == "missing" && err == nil {
+				t.Fatal("the hook created the store")
+			}
+			after, _ := os.ReadFile(dbPath)
+			if !bytes.Equal(before, after) {
+				t.Fatal("the hook changed the store")
+			}
+
+			// The next ordinary command creates or migrates the store.
+			s, err := store.New(dbPath)
+			if err != nil {
+				t.Fatalf("store not openable after the hook: %v", err)
+			}
+			rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+			s.Close()
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("the missed hook stored %d rows, %v", len(rows), err)
+			}
+			if _, err := runIngestHook(t, "claude-code", claudeHookPayload); err != nil {
+				t.Fatal(err)
+			}
+			s, err = store.New(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{}); err != nil || len(rows) != 1 {
+				t.Fatalf("next hook after the migration: %d rows, %v", len(rows), err)
+			}
+			if st := hookMisses(t); st.Total != 1 {
+				t.Fatalf("misses after the migration = %+v", st)
+			}
+		})
 	}
 }

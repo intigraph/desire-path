@@ -44,9 +44,13 @@ var hookClockStart = func() time.Time { return processStarted }
 
 // Miss reasons. The set is closed: every miss is counted under one of these.
 const (
-	missTimeout           = "timeout"
-	missStoreBusy         = "store_busy"
-	missStoreUnavailable  = "store_unavailable"
+	missTimeout          = "timeout"
+	missStoreBusy        = "store_busy"
+	missStoreUnavailable = "store_unavailable"
+	// missStoreMigrating: the local store does not exist yet or has an older
+	// schema. A hook never creates or migrates it, because its time limit
+	// could stop that work on every call; any ordinary dp command does it.
+	missStoreMigrating    = "store_migrating"
 	missRemoteUnreachable = "remote_unreachable"
 	missInputUnreadable   = "input_unreadable"
 	missPayloadInvalid    = "payload_invalid"
@@ -63,7 +67,7 @@ const (
 
 // hookMissReasons lists the reasons in the order dp stats prints them.
 var hookMissReasons = []string{
-	missTimeout, missStoreBusy, missStoreUnavailable, missRemoteUnreachable,
+	missTimeout, missStoreBusy, missStoreUnavailable, missStoreMigrating, missRemoteUnreachable,
 	missInputUnreadable, missPayloadInvalid, missPanic, missPartial,
 	missAdoptionAbandoned, missOther,
 }
@@ -392,4 +396,32 @@ func printHookMissesText(w io.Writer, st HookMissStats) {
 			fmt.Fprintf(w, "  source %-13s %d\n", k, st.BySource[k])
 		}
 	}
+}
+
+// countMigratingMisses counts the store_migrating misses at or after since
+// (every one when since is zero). A missing counter file is zero misses.
+func countMigratingMisses(path string, since time.Time) (int, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	since = since.Truncate(time.Second)
+	n := 0
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		parts := strings.Fields(sc.Text())
+		if len(parts) != 3 || parts[1] != missStoreMigrating {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, parts[0])
+		if err != nil || at.Before(since) {
+			continue
+		}
+		n++
+	}
+	return n, sc.Err()
 }

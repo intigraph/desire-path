@@ -166,9 +166,9 @@ When the limit runs out, or the record cannot be written (a busy or unavailable
 store, an unreachable remote store, a payload dp cannot read, a panic), the
 call passes: dp exits 0, writes nothing to stdout, and reports the reason in one
 stderr line. The miss is counted under one reason from a fixed set: `timeout`,
-`store_busy`, `store_unavailable`, `remote_unreachable`, `input_unreadable`,
-`payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`.
-[`dp stats`](stats.md) shows the counts.
+`store_busy`, `store_unavailable`, `store_migrating`, `remote_unreachable`,
+`input_unreadable`, `payload_invalid`, `panic`, `partial`, `adoption_abandoned`,
+`other`. [`dp stats`](stats.md) shows the counts.
 
 The count is one line appended to `hook-misses.log` next to the database
 (`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
@@ -189,6 +189,39 @@ the limit, never raise it above the total. Waits inside the hook (the store's
 busy timeout, remote and metrics requests) are all cut off by the total, and
 the wait for a Codex rollout record ends early enough to write the row with an
 unknown outcome rather than miss it.
+
+### Creating and migrating the store
+
+Hooks never create or migrate the store. `dp init`, `dp migrate` and
+ordinary non-hook commands (`dp list`, `dp export` and the rest) do. After an
+upgrade with a new migration, run `dp migrate` (or any ordinary command) once;
+until then calls are counted as `store_migrating` misses and nothing is
+recorded.
+
+The hooks are every command dp installs on a tool call: `dp ingest`,
+`dp record` (Kiro's default and older Claude Code settings),
+`dp adoption-hook --phase post` (Codex), `dp pave-correct` and
+`dp pave-check`. None of them creates or migrates the store, because the time
+limit could end the process part way and a migration on a large database can
+take longer than the limit on every call. A hook that finds no store yet, or a
+store with an older schema, changes nothing and lets the call pass. A
+recording hook counts the miss as `store_migrating` and its stderr line says to
+run `dp migrate`; a pave hook has no opinion and stays silent.
+
+[`dp migrate`](migrate.md) has no time limit, says from which schema to which
+it went, and exits 0 when the store is already current. A new install creates
+its store in `dp init`, before the hooks are installed. While the store needs
+a migration, [`dp stats`](stats.md) says so, with the number of
+`store_migrating` misses since the store was last written and the remedy
+`run dp migrate`; it does not migrate the store itself.
+
+Each migration runs in one SQLite transaction (`BEGIN IMMEDIATE`, waiting up
+to the 5 s busy timeout for another writer) that also writes its schema
+version. A process stopped at any point leaves the store at the version before
+that migration, and the next open applies it again. A store left half migrated
+by an earlier release, which ran each statement on its own, is repaired on the
+next open: a column or table the migration adds that is already there is
+skipped, then the version is recorded.
 
 Whether a run is a hook is decided from the hook's own signal before the
 limit starts. `--source codex` is always a hook (every Codex line dp installs

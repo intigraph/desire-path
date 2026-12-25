@@ -81,8 +81,27 @@ flag exists to repair.`,
 		if err != nil {
 			return err
 		}
+		// The hooks never create or migrate the store under their time
+		// limit (they count store_migrating instead), so the store is made
+		// here, before the hooks that write to it.
+		if err := prepareStore(); err != nil {
+			return err
+		}
 		return runInit(initSource, initTrackAll, initSettings, env)
 	},
+}
+
+// prepareStore creates the local store, or brings it to the current schema.
+// A remote store is the server's to migrate.
+func prepareStore() error {
+	if storeMode == "remote" {
+		return nil
+	}
+	s, err := openStore()
+	if err != nil {
+		return fmt.Errorf("create the store at %s: %w", dbPath, err)
+	}
+	return s.Close()
 }
 
 func init() {

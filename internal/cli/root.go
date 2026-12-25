@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,6 +95,24 @@ func openStore() (store.Store, error) {
 		return store.NewRemote(remoteURL), nil
 	}
 	return store.New(dbPath)
+}
+
+// openHookStore is openStore for a tool-call hook under its time limit. A
+// local store that does not exist yet or needs a migration is not created or
+// migrated here: the miss is counted as store_migrating and an ordinary
+// command, which has no time limit, does that work.
+func openHookStore() (store.Store, error) {
+	if storeMode == "remote" {
+		return openStore()
+	}
+	s, err := store.NewCurrent(dbPath)
+	if errors.Is(err, store.ErrNeedsMigration) {
+		return nil, missed(missStoreMigrating, fmt.Errorf("%w; run \"dp migrate\" once to create or upgrade it", err))
+	}
+	if err != nil {
+		return nil, missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))
+	}
+	return s, nil
 }
 
 // openReadOnlyStore keeps report commands from creating or migrating a local DB.

@@ -66,9 +66,10 @@ func runPaveCheck(r io.Reader) error {
 		return nil
 	}
 
-	s, err := openStore()
+	// A hook: a store that is missing, older or unavailable is no opinion,
+	// and is never created or migrated here.
+	s, err := openHookStore()
 	if err != nil {
-		// Store unavailable → allow the call.
 		return nil
 	}
 	defer s.Close()

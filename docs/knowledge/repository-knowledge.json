@@ -23,8 +23,8 @@
       "kind": "interface",
       "source": "internal/cli/root.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fcli%2Froot.go",
-      "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection.",
-      "source_sha256": "a278c0e2bb99179e7a5ba07e127d4ca541af0517f59e0b5dc12012a95b00697f",
+      "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection, including the hook's store open that never creates or migrates the store.",
+      "source_sha256": "9f7caa1565b7774053f4f146b22b8f9cd858d1663e8fa366195e768e276ef5f0",
       "properties": {
         "interfaceKind": "CLI",
         "publicName": "dp --db, --json and command tree"

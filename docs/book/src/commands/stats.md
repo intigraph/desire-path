@@ -107,12 +107,31 @@ When invocation tracking is enabled, the failure rate breakdown shows which tool
 
 Both forms end with the records tool-call hooks did not write: the total, the
 last 24 hours, and the count for each reason (`timeout`, `store_busy`,
-`store_unavailable`, `remote_unreachable`, `input_unreadable`,
+`store_unavailable`, `store_migrating`, `remote_unreachable`, `input_unreadable`,
 `payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`). With more than one source, per-source
 counts follow. With `--json` the same numbers are under `hook_misses`
 (`total`, `last_24h`, `by_reason`, `by_source`). The counts come from the local
 counter file `hook-misses.log` next to the database, not from the store, so a
 miss is counted even when the store was its cause. See
 [Hook time limit](ingest.md#hook-time-limit).
+
+### A store that needs migration
+
+Hooks never create or migrate the store, so after an upgrade with a new
+migration they record nothing until the store is migrated. While the store has
+an older schema, `dp stats` does not migrate it (that can take long on a large
+store) and prints, before the missed records:
+
+```text
+Store needs migration (schema 7, this release needs 8): hooks record nothing until it is migrated. 12 calls missed as store_migrating since 2026-12-25T04:56:00Z. Remedy: run dp migrate.
+```
+
+The count is the `store_migrating` misses since the database file was last
+written. With `--json` the same state is under `store` (`exists`, `schema`,
+`current_schema`, `last_write`, `needs_migration`, `store_migrating_misses`,
+`remedy`). A store that does not exist yet is created by `dp stats`, which
+then says how many calls were missed before it existed. See
+[`dp migrate`](migrate.md) and
+[Creating and migrating the store](ingest.md#creating-and-migrating-the-store).
 
 Run stats periodically to track the health of your AI coding tool integrations.
