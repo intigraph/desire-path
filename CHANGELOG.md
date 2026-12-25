@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.1](https://github.com/intigraph/desire-path/compare/v0.17.0...v0.17.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cli:** no hook creates or migrates the store; add dp migrate ([c4ece20](https://github.com/intigraph/desire-path/commit/c4ece2009f9b92b372b596d02fa111c678dbefc0))
+* **hook:** hand ingest the real store, so late turns are filled in ([585f89b](https://github.com/intigraph/desire-path/commit/585f89ba9604bfaa033098e80a6109b07b975f8b))
+* **hook:** hand ingest the real store, so late turns are filled in ([8b5bcd0](https://github.com/intigraph/desire-path/commit/8b5bcd0cf3248049e1d2dd8b21ca48f49d0adfc8))
+* **readuse:** body flags, indirect parts, job join and header redaction ([8f03f62](https://github.com/intigraph/desire-path/commit/8f03f62e252499fd0a613742ae29498d18691a80))
+* **readuse:** pure output filters after a read keep it a read ([b5efd03](https://github.com/intigraph/desire-path/commit/b5efd038da8bb8189d758b1736ef876bcd34a674))
+* **readuse:** pure output filters after a read keep it a read ([de82a9e](https://github.com/intigraph/desire-path/commit/de82a9efb7d492e1736d90a51cb29dc0162efda6))
+* **store:** migrations are atomic and never run under the hook limit ([f840b52](https://github.com/intigraph/desire-path/commit/f840b52581d0b501bce22f6b1171fb38ff7c0153))
+* **store:** migrations are atomic and never run under the hook limit ([14368d1](https://github.com/intigraph/desire-path/commit/14368d1fa96b3db31c2c2a49f23e34f5ba52789e))
+
 ## [0.17.0](https://github.com/intigraph/desire-path/compare/v0.16.0...v0.17.0) (2026-12-25)
 
 
