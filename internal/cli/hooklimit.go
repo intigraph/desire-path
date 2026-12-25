@@ -55,7 +55,11 @@ const (
 	missInputUnreadable   = "input_unreadable"
 	missPayloadInvalid    = "payload_invalid"
 	missPanic             = "panic"
-	missOther             = "other"
+	// With hook_spool on: the folder for waiting calls is full, or the call
+	// could not be written there.
+	missSpoolFull        = "spool_full"
+	missSpoolUnavailable = "spool_unavailable"
+	missOther            = "other"
 	// missPartial: the invocation row was written, but the limit ran out
 	// before the rest of the record (a failed call's desire) was.
 	missPartial = "partial"
@@ -69,7 +73,7 @@ const (
 var hookMissReasons = []string{
 	missTimeout, missStoreBusy, missStoreUnavailable, missStoreMigrating, missRemoteUnreachable,
 	missInputUnreadable, missPayloadInvalid, missPanic, missPartial,
-	missAdoptionAbandoned, missOther,
+	missAdoptionAbandoned, missSpoolFull, missSpoolUnavailable, missOther,
 }
 
 // hookTimeLimit is DP_HOOK_TIME_LIMIT, else the hook_time_limit config key,

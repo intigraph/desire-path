@@ -1,0 +1,496 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/scbrown/desire-path/internal/model"
+	"github.com/scbrown/desire-path/internal/server"
+	"github.com/scbrown/desire-path/internal/store"
+)
+
+// spoolEnvForTest turns the spool on. No drain process starts: the test calls
+// drainSpool itself, and starts counts how often a hook asked for one.
+func spoolEnvForTest(t *testing.T) (codexPayload string, starts *int) {
+	t.Helper()
+	codexPayload = codexHookEnv(t)
+	t.Setenv("DP_HOOK_SPOOL", "1")
+	t.Setenv("DP_HOOK_TIME_LIMIT", "30s")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	starts = new(int)
+	old := startDrain
+	startDrain = func() { *starts++ }
+	t.Cleanup(func() { startDrain = old })
+	return codexPayload, starts
+}
+
+func failedClaudeCall(id string) string {
+	return `{"hook_event_name":"PostToolUseFailure","session_id":"s1","tool_name":"Read","tool_use_id":"` + id + `","tool_input":{"file_path":"/x"},"error":"no such file"}`
+}
+
+func rowsOf(t *testing.T) ([]model.Invocation, []model.Desire) {
+	t.Helper()
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	inv, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	des, err := s.ListDesires(context.Background(), store.ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv, des
+}
+
+func drainNow(t *testing.T) (int, error) {
+	t.Helper()
+	var stderr bytes.Buffer
+	n, err := drainSpool(&stderr, 0)
+	if stderr.Len() > 0 {
+		t.Logf("drain: %s", stderr.String())
+	}
+	return n, err
+}
+
+func waiting(t *testing.T) SpoolStats {
+	t.Helper()
+	st, err := readSpool(spoolPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// The hook leaves the store alone and puts the call down for the owner only.
+// The drain stores it with the time of the call.
+func TestSpooledCallIsStoredByTheDrain(t *testing.T) {
+	_, starts := spoolEnvForTest(t)
+	before := time.Now()
+	out, err := runIngestHook(t, "claude-code", failedClaudeCall("t1"))
+	after := time.Now()
+	if err != nil || out != "" {
+		t.Fatalf("err=%v stdout=%q", err, out)
+	}
+	if inv, _ := rowsOf(t); len(inv) != 0 {
+		t.Fatalf("the hook wrote %d rows itself", len(inv))
+	}
+	st := waiting(t)
+	if st.Waiting != 1 || *starts != 1 {
+		t.Fatalf("waiting %d, drains asked for %d", st.Waiting, *starts)
+	}
+	for path, want := range map[string]os.FileMode{spoolPath(): 0o700, filepath.Join(spoolPath(), st.names[0]): 0o600} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s has mode %v, want %v (%v)", path, info.Mode().Perm(), want, err)
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n, err := drainNow(t); n != 1 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	inv, des := rowsOf(t)
+	if len(inv) != 1 || len(des) != 1 || waiting(t).Waiting != 0 {
+		t.Fatalf("rows %d, desires %d, waiting %d", len(inv), len(des), waiting(t).Waiting)
+	}
+	if at := inv[0].Timestamp; at.Before(before.Add(-time.Second)) || at.After(after) {
+		t.Errorf("the row has the time %v, the call was between %v and %v", at, before, after)
+	}
+	if hookMisses(t).Total != 0 {
+		t.Errorf("misses = %+v", hookMisses(t))
+	}
+}
+
+func TestSpooledCodexCallIsStoredByTheDrain(t *testing.T) {
+	payload, _ := spoolEnvForTest(t)
+	if _, err := runIngestHook(t, "codex", payload); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	inv, des := rowsOf(t)
+	if len(inv) != 1 || !inv[0].IsError || len(des) != 1 {
+		t.Fatalf("rows %+v, desires %d", inv, len(des))
+	}
+}
+
+// While another process holds the store locked, the hook returns at once, and
+// no call is lost.
+func TestSpoolLosesNoCallToALockedStore(t *testing.T) {
+	spoolEnvForTest(t)
+	rowsOf(t) // makes the store
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	var slowest time.Duration
+	const calls = 20
+	for i := range calls {
+		started := time.Now()
+		if _, err := runIngestHook(t, "claude-code", failedClaudeCall(fmt.Sprint("t", i))); err != nil {
+			t.Fatal(err)
+		}
+		slowest = max(slowest, time.Since(started))
+	}
+	if slowest > 100*time.Millisecond+hookTestMargin {
+		t.Errorf("a hook took %v while the store was locked", slowest)
+	}
+	if st := waiting(t); st.Waiting != calls {
+		t.Fatalf("waiting = %d", st.Waiting)
+	}
+	if _, err := db.Exec("COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != calls || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	if inv, des := rowsOf(t); len(inv) != calls || len(des) != calls || hookMisses(t).Total != 0 {
+		t.Fatalf("rows %d, desires %d, misses %+v", len(inv), len(des), hookMisses(t))
+	}
+}
+
+// A drain that ends between storing a call and removing its file, at whatever
+// row, leaves nothing twice and nothing out when the next one repeats the call.
+func TestARepeatedCallIsNotStoredTwice(t *testing.T) {
+	for _, cut := range []string{"after all rows", "after the invocation"} {
+		t.Run(cut, func(t *testing.T) {
+			spoolEnvForTest(t)
+			if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.Join(spoolPath(), waiting(t).names[0])
+			file, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := drainNow(t); err != nil {
+				t.Fatal(err)
+			}
+			if cut == "after the invocation" {
+				db, err := sql.Open("sqlite", dbPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("DELETE FROM desires"); err != nil {
+					t.Fatal(err)
+				}
+				db.Close()
+			}
+			if err := os.WriteFile(name, file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := drainNow(t); err != nil {
+				t.Fatal(err)
+			}
+			if inv, des := rowsOf(t); len(inv) != 1 || len(des) != 1 || waiting(t).Waiting != 0 {
+				t.Fatalf("rows %d, desires %d, waiting %d", len(inv), len(des), waiting(t).Waiting)
+			}
+		})
+	}
+}
+
+// Fifty hooks at once, with drains running at the same time.
+func TestManyHooksAndDrainsAtOnce(t *testing.T) {
+	spoolEnvForTest(t)
+	rowsOf(t)
+	startDrain = func() {}
+	var wg sync.WaitGroup
+	errs := make(chan error, 60)
+	for i := range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- spoolCall([]byte(failedClaudeCall(fmt.Sprint("t", i))), "claude-code")
+		}()
+	}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := drainSpool(os.Stderr, 0)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := drainNow(t); err != nil {
+		t.Fatal(err)
+	}
+	if inv, des := rowsOf(t); len(inv) != 50 || len(des) != 50 {
+		t.Fatalf("rows %d, desires %d", len(inv), len(des))
+	}
+}
+
+// A file that holds no call is counted and removed; the calls behind it go on.
+func TestABrokenWaitingCallHoldsNothingUp(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := os.MkdirAll(spoolPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"0-a": "{half a", "0-b": `{"id":"x","source":"claude-code","raw":"bm8ganNvbg=="}`} {
+		if err := os.WriteFile(filepath.Join(spoolPath(), name+spoolSuffix), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	if st := hookMisses(t); waiting(t).Waiting != 0 || st.ByReason[missPayloadInvalid] != 2 {
+		t.Fatalf("waiting %d, misses %+v", waiting(t).Waiting, st)
+	}
+}
+
+// Calls stay while the store cannot be opened, and are given up after a day.
+func TestCallsWaitForAStoreThatCannotBeOpened(t *testing.T) {
+	spoolEnvForTest(t)
+	good := dbPath
+	if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{good, good + "-wal", good + "-shm"} {
+		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(good, 0o700); err != nil { // a folder where the store should be
+		t.Fatal(err)
+	}
+	if _, err := drainNow(t); err == nil || waiting(t).Waiting != 1 {
+		t.Fatalf("err %v, waiting %d", err, waiting(t).Waiting)
+	}
+	old := fmt.Sprintf("%020d-old%s", time.Now().Add(-25*time.Hour).UnixNano(), spoolSuffix)
+	if err := os.WriteFile(filepath.Join(spoolPath(), old), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = drainNow(t)
+	if st := hookMisses(t); waiting(t).Waiting != 1 || st.ByReason[missStoreUnavailable] != 1 {
+		t.Fatalf("waiting %d, misses %+v", waiting(t).Waiting, st)
+	}
+	if err := os.Remove(good); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+}
+
+// Each call is stored with the variables of its own hook, not of the drain.
+func TestAWaitingCallKeepsItsOwnEnvironment(t *testing.T) {
+	spoolEnvForTest(t)
+	for _, agent := range []string{"first", "", "third"} {
+		t.Setenv("DP_AGENT", agent)
+		if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t-"+agent)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DP_AGENT", "the-drain")
+	if n, err := drainNow(t); n != 3 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	inv, _ := rowsOf(t)
+	got := map[string]string{}
+	for _, row := range inv {
+		var meta map[string]any
+		if err := json.Unmarshal(row.Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		got[fmt.Sprint(meta["tool_use_id"])] = fmt.Sprint(meta["job_agent"])
+	}
+	if got["t-first"] != "first" || got["t-"] != "<nil>" || got["t-third"] != "third" {
+		t.Errorf("agents of the rows: %v", got)
+	}
+}
+
+func TestStatsNamesWaitingCalls(t *testing.T) {
+	var out bytes.Buffer
+	printSpoolText(&out, SpoolStats{})
+	if out.Len() != 0 {
+		t.Errorf("nothing waits, and it says %q", out.String())
+	}
+	printSpoolText(&out, SpoolStats{Waiting: 7, OldestSeconds: 90})
+	if !strings.Contains(out.String(), "7 (oldest 90 s") {
+		t.Errorf("it says %q", out.String())
+	}
+}
+
+// Calls that keep coming do not keep one drain alive for ever.
+func TestADrainEndsWhileCallsKeepComing(t *testing.T) {
+	spoolEnvForTest(t)
+	old := drainMaxLinger
+	drainMaxLinger = 300 * time.Millisecond
+	t.Cleanup(func() { drainMaxLinger = old })
+	if err := spoolCall([]byte(failedClaudeCall("t0")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(150 * time.Millisecond):
+				_ = spoolCall([]byte(failedClaudeCall(fmt.Sprint("t", i))), "claude-code")
+			}
+		}
+	}()
+	ended := make(chan error, 1)
+	go func() { _, err := drainSpool(os.Stderr, time.Hour); ended <- err }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the drain did not end")
+	}
+	close(stop)
+	<-done
+}
+
+// The file of a hook that ended while it wrote is private text too: it does
+// not stay. One that is being written now does.
+func TestTheDrainRemovesHalfWrittenCalls(t *testing.T) {
+	spoolEnvForTest(t)
+	if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+		t.Fatal(err)
+	}
+	old, fresh := filepath.Join(spoolPath(), "1-old"+spoolNew), filepath.Join(spoolPath(), "2-fresh"+spoolNew)
+	for _, f := range []string{old, fresh} {
+		if err := os.WriteFile(f, []byte("{half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the half written file is still there: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("a file that is being written was removed: %v", err)
+	}
+}
+
+// A folder that was there before with wider rights is made private; a link to
+// another place is not used.
+func TestTheSpoolFolderIsMadePrivate(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := os.Mkdir(spoolPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoolCall([]byte(failedClaudeCall("t1")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(spoolPath()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, %v", info.Mode().Perm(), err)
+	}
+	if err := os.RemoveAll(spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.Symlink(other, spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoolCall([]byte(failedClaudeCall("t2")), "claude-code"); err == nil {
+		t.Error("the call was put down behind a link")
+	}
+	if left, _ := os.ReadDir(other); len(left) != 0 {
+		t.Errorf("%d files behind the link", len(left))
+	}
+}
+
+// Calls that the store refuses for good stay for a later try, and the calls
+// behind them are stored.
+func TestRefusedCallsHoldNothingUp(t *testing.T) {
+	spoolEnvForTest(t)
+	rowsOf(t)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON invocations WHEN NEW.metadata LIKE '%refused%' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"refused1", "refused2", "refused3", "refused4", "good"} {
+		if _, err := runIngestHook(t, "claude-code", failedClaudeCall(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := drainNow(t); n != 1 || err == nil {
+		t.Errorf("drained %d, %v", n, err)
+	}
+	if inv, _ := rowsOf(t); len(inv) != 1 || waiting(t).Waiting != 4 {
+		t.Errorf("rows %d, waiting %d", len(inv), waiting(t).Waiting)
+	}
+}
+
+// A call that a remote store has already is not taken for a failure either.
+func TestARepeatedCallToARemoteStore(t *testing.T) {
+	spoolEnvForTest(t)
+	kept, err := store.New(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.Close()
+	srv := httptest.NewServer(server.New(kept).Handler())
+	defer srv.Close()
+	oldMode, oldURL := storeMode, remoteURL
+	storeMode, remoteURL = "remote", srv.URL
+	t.Cleanup(func() { storeMode, remoteURL = oldMode, oldURL })
+	if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(spoolPath(), waiting(t).names[0])
+	file, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := os.WriteFile(name, file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := drainNow(t); n != 1 || err != nil {
+			t.Fatalf("drained %d, %v", n, err)
+		}
+	}
+	inv, err := kept.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	des, err := kept.ListDesires(context.Background(), store.ListOpts{})
+	if err != nil || len(inv) != 1 || len(des) != 1 || waiting(t).Waiting != 0 {
+		t.Fatalf("rows %d, desires %d, waiting %d, %v", len(inv), len(des), waiting(t).Waiting, err)
+	}
+}

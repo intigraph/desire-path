@@ -766,6 +766,17 @@ func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation
 	return nil
 }
 
+// IsDuplicateID reports whether a row was refused because its ID is stored
+// already. A remote store passes the text of its database's error on.
+func IsDuplicateID(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed: invocations.id") ||
+		strings.Contains(msg, "UNIQUE constraint failed: desires.id")
+}
+
 // FillTurn adds turn fields to a stored invocation that has none. A row that
 // already has a turn is left alone.
 func (s *SQLiteStore) FillTurn(ctx context.Context, id, turnID string, sequence, length int) error {

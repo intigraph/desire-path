@@ -34,8 +34,8 @@
       "kind": "interface",
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
-      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules and the hook time limit; legacy JSON loading is handled separately.",
-      "source_sha256": "5f83a1b3b564227bb8c8ade496cee414bf0f866b7efa08f9f2661eb4e7d83bd5",
+      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules, the hook time limit and the hook spool; legacy JSON loading is handled separately.",
+      "source_sha256": "dc08a27ca6843598a01d0020cb75bb46a8256d500d5711204a29c4332f2476de",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "d1f6c4b43072d6c858beab7a5665167813f4714ff078a2cd12e6572010fc890d",
+      "source_sha256": "4ab3c0e7ed90a43f2d58fc300fa36233de9353537a3cbffe1597f07686bc2871",
       "properties": {
         "startHereOrder": 2
       }
