@@ -35,6 +35,11 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 			fmt.Fprintf(os.Stderr, "dp: missed-record counter unreadable: %v\n", missErr)
 		}
 
+		waiting, spoolErr := readSpool(spoolPath())
+		if spoolErr != nil {
+			fmt.Fprintf(os.Stderr, "dp: waiting calls unreadable: %v\n", spoolErr)
+		}
+
 		// A store that hooks cannot record to is reported, not migrated
 		// here: dp migrate does that, and says so.
 		var schema *storeSchema
@@ -49,13 +54,14 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 			// migration can take long on a large store.
 			if schema.NeedsMigration && st.Exists {
 				if jsonOutput && showInvocations {
-					return printInvocationStatsJSON(store.InvocationStatsResult{}, misses, schema)
+					return printInvocationStatsJSON(store.InvocationStatsResult{}, misses, waiting, schema)
 				}
 				if jsonOutput {
-					return printStatsJSON(store.Stats{}, misses, schema)
+					return printStatsJSON(store.Stats{}, misses, waiting, schema)
 				}
 				printStoreSchemaText(os.Stdout, schema)
 				printHookMissesText(os.Stdout, misses)
+				printSpoolText(os.Stdout, waiting)
 				return nil
 			}
 		}
@@ -82,10 +88,11 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 				return fmt.Errorf("get invocation stats: %w", err)
 			}
 			if jsonOutput {
-				return printInvocationStatsJSON(ist, misses, schema)
+				return printInvocationStatsJSON(ist, misses, waiting, schema)
 			}
 			printInvocationStatsText(ist)
 			printHookMissesText(os.Stdout, misses)
+			printSpoolText(os.Stdout, waiting)
 			return nil
 		}
 
@@ -95,10 +102,11 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 		}
 
 		if jsonOutput {
-			return printStatsJSON(st, misses, schema)
+			return printStatsJSON(st, misses, waiting, schema)
 		}
 		printStatsText(st)
 		printHookMissesText(os.Stdout, misses)
+		printSpoolText(os.Stdout, waiting)
 		return nil
 	},
 }
@@ -108,14 +116,15 @@ func init() {
 	rootCmd.AddCommand(statsCmd)
 }
 
-func printStatsJSON(st store.Stats, misses HookMissStats, schema *storeSchema) error {
+func printStatsJSON(st store.Stats, misses HookMissStats, waiting SpoolStats, schema *storeSchema) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(struct {
 		store.Stats
 		HookMisses HookMissStats `json:"hook_misses"`
+		HookSpool  SpoolStats    `json:"hook_spool"`
 		Store      *storeSchema  `json:"store,omitempty"`
-	}{st, misses, schema})
+	}{st, misses, waiting, schema})
 }
 
 // storeSchema is the store part of dp stats: whether hooks can record to the
@@ -208,14 +217,15 @@ func printStatsText(st store.Stats) {
 	}
 }
 
-func printInvocationStatsJSON(ist store.InvocationStatsResult, misses HookMissStats, schema *storeSchema) error {
+func printInvocationStatsJSON(ist store.InvocationStatsResult, misses HookMissStats, waiting SpoolStats, schema *storeSchema) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(struct {
 		store.InvocationStatsResult
 		HookMisses HookMissStats `json:"hook_misses"`
+		HookSpool  SpoolStats    `json:"hook_spool"`
 		Store      *storeSchema  `json:"store,omitempty"`
-	}{ist, misses, schema})
+	}{ist, misses, waiting, schema})
 }
 
 func printInvocationStatsText(ist store.InvocationStatsResult) {

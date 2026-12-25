@@ -11,6 +11,7 @@ Commands for capturing tool call data from AI coding tools.
 - **ingest** - Ingest tool call data from a source plugin
 - **init** - Set up integration with AI coding tools
 - **[migrate](migrate.md)** - Create the local store or bring it to the current schema
+- **[drain](drain.md)** - Store the tool calls that hooks have put down
 
 ### Orientation
 
