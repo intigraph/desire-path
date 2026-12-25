@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.17.0](https://github.com/intigraph/desire-path/compare/v0.16.0...v0.17.0) (2026-12-25)
+
+
+### Features
+
+* **entity-use:** job attribution, Quipu read inputs and an entity-use export ([b1b7045](https://github.com/intigraph/desire-path/commit/b1b70452180341973a6448da3763956d3e5fb17c))
+* **hook:** fit the Codex rollout wait inside the hook limit, document it ([79a8956](https://github.com/intigraph/desire-path/commit/79a8956e6c276f0f63a7d50e733a3914bf81dbb6))
+* **hook:** one total 1s time limit for the tool-call hook, count misses ([0eb5751](https://github.com/intigraph/desire-path/commit/0eb5751e713a4b694211b7efd55fbb6c1d12ea47))
+* **hook:** one total time limit for the tool-call hook, count misses ([48966f2](https://github.com/intigraph/desire-path/commit/48966f26004003c8226c7f09ec4558029ffcb175))
+* **ingest:** withhold private tools' text, redact credentials, serve on loopback ([49dc8af](https://github.com/intigraph/desire-path/commit/49dc8af0995f0d6ea2b36726e6a88313837a3197))
+
+
+### Bug Fixes
+
+* **hook:** count partial and abandoned-adoption misses, refresh pins ([f36c8e8](https://github.com/intigraph/desire-path/commit/f36c8e8435be5328f68d3221d940e669b75c898e))
+* **hook:** decide hook mode before the limit, classify remote open failures ([f7fe45b](https://github.com/intigraph/desire-path/commit/f7fe45b82f30b1f9ad47805506017890810fa2f2))
+* **knowledge:** refresh source witnesses for root.go and config.go ([913993a](https://github.com/intigraph/desire-path/commit/913993aee75eb7026e6dce42c39e4e6115c7db96))
+* **readuse:** classify a shell call as a read only on a positive allowlist match ([093a722](https://github.com/intigraph/desire-path/commit/093a722097827732d7b27d98c97bd37cb40a1785))
+* **readuse:** document the read allowlist and refresh the config.go witness ([458ae65](https://github.com/intigraph/desire-path/commit/458ae65ac3f5ce8c9f301f112185d1169fface5b))
+* **readuse:** exclude shell writes from reads, close redaction gaps, keep no input for a remote store ([b91d51d](https://github.com/intigraph/desire-path/commit/b91d51da2f6dc62ba91635ba0b2be5b768c7f112))
+* **redact:** scope curl flags, redact whole cookie values, cover direct writes ([3c4d343](https://github.com/intigraph/desire-path/commit/3c4d3430e7681a301c51069a7853cdbd79566683))
+* **redact:** use input rules for stored inputs and prepare every desire write ([ea859a8](https://github.com/intigraph/desire-path/commit/ea859a8e777bfa7d7976fa8c667cd150fe896eea))
+
 ## [0.16.0](https://github.com/intigraph/desire-path/compare/v0.15.7...v0.16.0) (2026-12-25)
 
 
