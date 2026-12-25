@@ -145,7 +145,7 @@ func str(raw json.RawMessage) string {
 func IsRead(c *readuse.Classifier, toolName string, meta map[string]json.RawMessage) bool {
 	var argv0 []string
 	_ = json.Unmarshal(meta["command_argv0"], &argv0)
-	return c.IsRead(toolName, argv0)
+	return c.IsRead(toolName, argv0, meta["tool_input"])
 }
 
 // maxText bounds the text read from one response.

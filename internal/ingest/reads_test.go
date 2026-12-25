@@ -30,11 +30,13 @@ func metadataOf(t *testing.T, s store.Store, tool string) map[string]json.RawMes
 func useTestReads(t *testing.T) {
 	t.Helper()
 	c, err := readuse.New(&config.EntityUse{
-		AgentEnv:     "JOB_AGENT",
-		TaskEnv:      "JOB_TASK",
-		ReadTools:    []string{"mcp__*quipu*"},
-		WriteTools:   []string{"*import*", "*episode*", "*share*", "*knot*"},
-		ReadPrograms: []string{"readprog", "curl"},
+		AgentEnv:      "JOB_AGENT",
+		TaskEnv:       "JOB_TASK",
+		ReadTools:     []string{"mcp__*quipu*"},
+		WriteTools:    []string{"*import*", "*episode*", "*share*", "*knot*"},
+		ReadPrograms:  []string{"readprog", "curl"},
+		WriteCommands: []string{"readprog create", "readprog comment", "otherprog record"},
+		ReadPaths:     []string{"/search"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +120,10 @@ func TestReadEvidenceKeepsQuipuAndReadCommandInputs(t *testing.T) {
 		{"quipu import is a write", `{"tool_name":"mcp__quipu__quipu_import","session_id":"s","tool_input":{"turtle":"<a> <b> <c> ."},"tool_response":"ok"}`, "mcp__quipu__quipu_import", false},
 		{"quipu episode is a write", `{"tool_name":"mcp__homelab__quipu_episode","session_id":"s","tool_input":{"name":"e"},"tool_response":"ok"}`, "mcp__homelab__quipu_episode", false},
 		{"quipu share is a write", `{"tool_name":"mcp__quipu__quipu_share","session_id":"s","tool_input":{"x":1},"tool_response":"ok"}`, "mcp__quipu__quipu_share", false},
+		{"read program write subcommand", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog create --title t"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
+		{"read then write in one call", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog show proj-x1 && readprog comment proj-x1 done"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
+		{"curl post to a write path", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -X POST \"$QUIPU_SERVER/import\" -d @f.ttl"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
+		{"curl post to a read path", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -s \"$QUIPU_SERVER/search\" -d '{\"query\":\"dp\"}'"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", true},
 		{"git is not a read", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"git status"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
 		{"other mcp", `{"tool_name":"mcp__forgejo__get_me","session_id":"s","tool_input":{"x":1},"tool_response":"r"}`, "mcp__forgejo__get_me", false},
 	}
@@ -174,6 +180,11 @@ func TestRedactInputForms(t *testing.T) {
 		"query token":               `curl "$S/search?q=dp&access_token=sekrit"`,
 		"x token header":            `curl -H "X-Quipu-Token: sekrit" "$S/search?q=dp"`,
 		"authorization bearer":      `curl -H 'Authorization: Bearer sekrit' "$S/search?q=dp"`,
+		"json token in body":        `curl "$S/search?q=dp" -d '{"query":"x","token":"sekrit"}'`,
+		"json authorization":        `curl "$S/search?q=dp" -d '{"authorization": "Bearer sekrit"}'`,
+		"escaped json in body":      `curl "$S/search?q=dp" -d "{\"api_key\":\"sekrit\"}"`,
+		"json private_key in body":  `curl "$S/search?q=dp" --json '{"private_key":"sekrit"}'`,
+		"url userinfo":              `curl "https://alice:sekrit@quipu.test/search?q=dp"`,
 	}
 	for name, cmd := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -189,11 +200,34 @@ func TestRedactInputForms(t *testing.T) {
 	}
 }
 
+func TestRedactInputSecretJSONKeys(t *testing.T) {
+	in := json.RawMessage(`{"query":"desire path","private_key":"sekrit","secretKey":"sekrit","apiKey":"sekrit","nested":{"passwd":"sekrit"}}`)
+	out := string(redactInput(in))
+	if strings.Contains(out, "sekrit") {
+		t.Errorf("secret survived: %s", out)
+	}
+	if !strings.Contains(out, "desire path") {
+		t.Errorf("read target lost: %s", out)
+	}
+}
+
+func TestReadEvidenceSkipsInputForRemoteStore(t *testing.T) {
+	useTestReads(t)
+	in := json.RawMessage(`{"query":"desire path"}`)
+	f := readEvidence(&source.Fields{ToolName: "mcp__quipu__quipu_query", ToolInput: in}, false)
+	if _, ok := f.Extra["tool_input"]; ok {
+		t.Error("input kept for a remote store")
+	}
+	if f = readEvidence(&source.Fields{ToolName: "mcp__quipu__quipu_query", ToolInput: in}, true); f.Extra["tool_input"] == nil {
+		t.Error("input dropped for a local store")
+	}
+}
+
 func TestReadEvidenceOmitsOversizeInput(t *testing.T) {
 	useTestReads(t)
 	big := strings.Repeat("a", maxReadInputBytes+1)
 	in, _ := json.Marshal(map[string]string{"query": big})
-	f := readEvidence(&source.Fields{ToolName: "mcp__quipu__quipu_query", ToolInput: in})
+	f := readEvidence(&source.Fields{ToolName: "mcp__quipu__quipu_query", ToolInput: in}, true)
 	if _, ok := f.Extra["tool_input"]; ok {
 		t.Error("oversize input stored")
 	}

@@ -62,7 +62,8 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 		return model.Invocation{}, fmt.Errorf("rejected-call requires a rejection reason in error")
 	}
 	fields = bashEvidence(fields)
-	fields = readEvidence(fields)
+	_, remote := s.(*store.RemoteStore)
+	fields = readEvidence(fields, !remote)
 	fields, idioms := argumentEvidence(fields)
 	var reviewFields *source.Fields
 	if os.Getenv("DP_QUIPU_REVIEW") == "1" {

@@ -52,17 +52,28 @@ dp drops tool inputs, with one exception: the input of a Quipu read is kept as
 target (the item shown, the query asked, the URL fetched) is not lost. What a
 read is comes from the same `[entity_use]` table that `dp entity-use` uses:
 a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
-shell call whose `command_argv0` includes one of `read_programs`. With none
-configured (the default), no input is kept. See
+shell call whose `command_argv0` includes one of `read_programs` and that runs
+no write. A shell call is a write when a read program in it is called with a
+`write_commands` subcommand, or when it is curl sending PUT, PATCH or DELETE,
+or POST (`-X POST`, or a body from `-d`, `--data*`, `--json`, `-F` or `-T`)
+to a URL whose path matches no `read_paths` glob. A write's input is dropped.
+With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
 Before it is stored, credential values in the input are replaced with
 `<redacted>`: `Authorization`, `Cookie`, `PRIVATE-TOKEN` and other token or key
 headers; curl's `-u`/`--user`, `-b`/`--cookie` and `--oauth2-bearer`; secret
-query or form parameters, bare or quoted (`-d 'password=…'`); and JSON keys
-whose name says token, password, secret, key, cookie or credential. An input
-over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
-response, the input stays in the local store; ingest sends it nowhere.
+query or form parameters, bare or quoted (`-d 'password=…'`); the password of
+a URL (`https://user:…@host`); JSON members written inside a command string
+(`-d '{"token":"…"}'`) whose key says token, password, secret, authorization,
+cookie, credential or key; and JSON keys of the input whose name says token,
+password, secret, cookie or credential, or ends in `key` (`private_key`,
+`secretKey`). An input over 64 KiB is recorded as
+`tool_input_omitted: "oversize"`.
+
+Inputs are kept only in a local store. With `store_mode = "remote"` every row
+is sent to `dp serve`, so ingest keeps no input at all; job attribution and
+the rest of the row are recorded as before.
 
 ## Codex tool calls
 

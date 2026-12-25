@@ -30,18 +30,18 @@ func SetReadUse(c *readuse.Classifier) {
 //
 //   - job_agent and job_task, from the configured environment variables of
 //     the hook process, so a row names the job and task it came from;
-//   - tool_input, for Quipu reads only (the shared classifier), so the read's target is
-//     not lost. It is kept exactly like tool_response: in the local store,
-//     never sent anywhere by ingest.
+//   - tool_input, for Quipu reads only (the shared classifier), so the read's
+//     target is not lost, and only when the store is local (local is false
+//     for a remote store, where the row would be sent to dp serve).
 //
 // Every other call's input is still dropped.
-func readEvidence(fields *source.Fields) *source.Fields {
+func readEvidence(fields *source.Fields, local bool) *source.Fields {
 	agent, task := reads.Attribution()
 	var argv0 []string
 	if raw, ok := fields.Extra["command_argv0"]; ok {
 		_ = json.Unmarshal(raw, &argv0)
 	}
-	keep := len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && reads.IsRead(fields.ToolName, argv0)
+	keep := local && len(fields.ToolInput) > 0 && string(fields.ToolInput) != "null" && reads.IsRead(fields.ToolName, argv0, fields.ToolInput)
 	// An input that is not JSON would make the whole row unstorable.
 	keep = keep && json.Valid(fields.ToolInput)
 	if agent == "" && task == "" && !keep {
@@ -78,6 +78,15 @@ var credential = regexp.MustCompile(`(?i)` +
 	`|((?:^|\s)(?:-u|--user|-b|--cookie|--oauth2-bearer)(?:\s+|=)?)(?:'[^']*'|"[^"]*"|[^\s'"\\]+)` +
 	`|([?&;\s'"](?:access_token|private_token|token|api_key|apikey|key|secret|password|passwd|pwd)=)[^&\s'"\\]+`)
 
+// jsonCredential matches a JSON string member with a secret key written
+// inside a string, such as the body of curl -d '{"token":"..."}', escaped
+// quotes included. Group 1 runs up to the value's opening quote.
+var jsonCredential = regexp.MustCompile(`(?i)` +
+	`(\\?"[a-z0-9_-]*(?:token|password|passwd|secret|authorization|cookie|credential|key)\\?"\s*:\s*\\?")(?:[^"\\]|\\[^"])*`)
+
+// userinfo matches the user:password part of a URL.
+var userinfo = regexp.MustCompile(`(://)[^/\s@'"\\]+@`)
+
 // redactInput replaces credential values in every string of a kept input.
 // The input is valid JSON (checked by the caller); if it cannot be rewritten
 // it is not kept at all, so a secret is never stored by mistake.
@@ -96,6 +105,8 @@ func redactInput(raw json.RawMessage) json.RawMessage {
 func redactValue(v any) any {
 	switch x := v.(type) {
 	case string:
+		x = jsonCredential.ReplaceAllString(x, "${1}<redacted>")
+		x = userinfo.ReplaceAllString(x, "${1}<redacted>@")
 		return credential.ReplaceAllString(x, "$1$2$3<redacted>")
 	case []any:
 		for i := range x {
@@ -118,10 +129,10 @@ func redactValue(v any) any {
 // secretKey reports a JSON key whose value is a secret by name.
 func secretKey(k string) bool {
 	k = strings.ToLower(k)
-	for _, s := range []string{"token", "password", "secret", "api_key", "apikey", "authorization", "cookie", "credential"} {
+	for _, s := range []string{"token", "password", "passwd", "secret", "api_key", "apikey", "authorization", "cookie", "credential"} {
 		if strings.Contains(k, s) {
 			return true
 		}
 	}
-	return false
+	return strings.HasSuffix(k, "key")
 }

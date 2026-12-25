@@ -6,6 +6,7 @@
 package readuse
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Neutral defaults.
@@ -38,6 +40,8 @@ type Classifier struct {
 	readTools    []string
 	writeTools   []string
 	programs     []string
+	writeCmds    [][]string
+	readPaths    []string
 	JobRecord    config.JobRecordFields
 }
 
@@ -72,7 +76,15 @@ func New(cfg *config.EntityUse) (*Classifier, error) {
 		}
 		c.item = re
 	}
+	for _, w := range cfg.WriteCommands {
+		if words := strings.Fields(w); len(words) > 0 {
+			c.writeCmds = append(c.writeCmds, words)
+		}
+	}
 	var err error
+	if c.readPaths, err = globs("read_paths", cfg.ReadPaths); err != nil {
+		return nil, err
+	}
 	if c.readTools, err = globs("read_tools", cfg.ReadTools); err != nil {
 		return nil, err
 	}
@@ -115,19 +127,226 @@ func matchAny(patterns []string, name string) bool {
 
 // IsRead reports whether a call is a Quipu read: a tool matching a read
 // pattern and no write pattern, or a shell call whose parsed programs
-// (command_argv0) include a read program.
-func (c *Classifier) IsRead(toolName string, argv0 []string) bool {
+// (command_argv0) include a read program and whose command, read from input
+// (the tool_input, with a "command" or "cmd" field), runs no write.
+//
+// A shell call is a write when any call of a read program in it is one:
+//
+//   - its leading words match a write_commands entry ("sd create" matches
+//     sd --json create x, flags skipped);
+//   - it is curl sending PUT, PATCH or DELETE;
+//   - it is curl sending POST, set with -X/--request or implied by a body
+//     (-d, --data*, --json, -F, --form*, -T), to a URL whose path matches no
+//     read_paths glob. A POST with no URL dp can read is a write.
+//
+// A shell call whose command cannot be read or parsed is not a read, so its
+// input is never kept and its response never counted.
+func (c *Classifier) IsRead(toolName string, argv0 []string, input json.RawMessage) bool {
 	if c.IsReadTool(toolName) {
 		return true
 	}
+	if !c.namesReadProgram(argv0) {
+		return false
+	}
+	calls, ok := shellCalls(input)
+	if !ok {
+		return false
+	}
+	read := false
+	for _, words := range calls {
+		if len(words) == 0 || !c.isProgram(path.Base(words[0])) {
+			continue
+		}
+		if c.isWrite(words) {
+			return false
+		}
+		read = true
+	}
+	return read
+}
+
+func (c *Classifier) namesReadProgram(argv0 []string) bool {
 	for _, name := range argv0 {
-		for _, p := range c.programs {
-			if name == p {
-				return true
-			}
+		if c.isProgram(name) {
+			return true
 		}
 	}
 	return false
+}
+
+func (c *Classifier) isProgram(name string) bool {
+	for _, p := range c.programs {
+		if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+// isWrite applies the write rules to one call's words.
+func (c *Classifier) isWrite(words []string) bool {
+	prog := path.Base(words[0])
+	var args []string
+	for _, w := range words[1:] {
+		if !strings.HasPrefix(w, "-") {
+			args = append(args, w)
+		}
+	}
+	for _, wc := range c.writeCmds {
+		if wc[0] != prog || len(args) < len(wc)-1 {
+			continue
+		}
+		match := true
+		for i, w := range wc[1:] {
+			if args[i] != w {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	if prog == "curl" {
+		return c.curlWrite(words[1:])
+	}
+	return false
+}
+
+// curlWrite reports whether a curl call's method and target make it a write.
+func (c *Classifier) curlWrite(args []string) bool {
+	method, body, get := "", false, false
+	var urls []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() string {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch {
+		case a == "-X" || a == "--request":
+			method = next()
+		case strings.HasPrefix(a, "--request="):
+			method = strings.TrimPrefix(a, "--request=")
+		case strings.HasPrefix(a, "-X") && !strings.HasPrefix(a, "--"):
+			method = a[2:]
+		case a == "-G" || a == "--get":
+			get = true
+		case a == "--url":
+			urls = append(urls, next())
+		case strings.HasPrefix(a, "--url="):
+			urls = append(urls, strings.TrimPrefix(a, "--url="))
+		case a == "-d" || a == "-F" || a == "-T" || a == "--json" || a == "--form" || a == "--form-string" || a == "--upload-file" ||
+			strings.HasPrefix(a, "--data"):
+			body = true
+		case strings.HasPrefix(a, "-d") && !strings.HasPrefix(a, "--"), strings.HasPrefix(a, "-F") && !strings.HasPrefix(a, "--"):
+			body = true
+		case !strings.HasPrefix(a, "-") && (strings.Contains(a, "://") || strings.HasPrefix(a, "$")):
+			urls = append(urls, a)
+		}
+	}
+	switch strings.ToUpper(method) {
+	case "PUT", "PATCH", "DELETE":
+		return true
+	case "GET", "HEAD":
+		return false
+	case "":
+		if !body || get {
+			return false
+		}
+	}
+	if len(urls) == 0 {
+		return true
+	}
+	for _, u := range urls {
+		if !matchAny(c.readPaths, urlPath(u)) {
+			return true
+		}
+	}
+	return false
+}
+
+// urlPath is the path of a URL as written: after the scheme and host, or
+// after a leading variable ("$QUIPU_SERVER/search" gives /search), without
+// a query or fragment.
+func urlPath(u string) string {
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if i := strings.IndexByte(u, '/'); i >= 0 {
+		u = u[i:]
+	} else {
+		u = "/"
+	}
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.ToLower(u)
+}
+
+// shellCalls parses a shell tool input into the words of each simple
+// command. A word with an expansion keeps the expansion as written ($X).
+func shellCalls(input json.RawMessage) ([][]string, bool) {
+	var in struct {
+		Command string `json:"command"`
+		Cmd     string `json:"cmd"`
+	}
+	if len(input) == 0 || json.Unmarshal(input, &in) != nil {
+		return nil, false
+	}
+	command := in.Command
+	if command == "" {
+		command = in.Cmd
+	}
+	if command == "" {
+		return nil, false
+	}
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, false
+	}
+	var calls [][]string
+	syntax.Walk(f, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+			words := make([]string, len(call.Args))
+			for i, w := range call.Args {
+				words[i] = wordText(w)
+			}
+			calls = append(calls, words)
+		}
+		return true
+	})
+	return calls, true
+}
+
+func wordText(w *syntax.Word) string {
+	var b strings.Builder
+	var parts func([]syntax.WordPart)
+	parts = func(ps []syntax.WordPart) {
+		for _, p := range ps {
+			switch x := p.(type) {
+			case *syntax.Lit:
+				b.WriteString(x.Value)
+			case *syntax.SglQuoted:
+				b.WriteString(x.Value)
+			case *syntax.DblQuoted:
+				parts(x.Parts)
+			case *syntax.ParamExp:
+				if x.Param != nil {
+					b.WriteString("$" + x.Param.Value)
+				} else {
+					b.WriteString("$")
+				}
+			default:
+				b.WriteString("$")
+			}
+		}
+	}
+	parts(w.Parts)
+	return b.String()
 }
 
 // IsReadTool reports whether a tool name alone is a read.

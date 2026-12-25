@@ -45,7 +45,9 @@ to the consumer.
 The command reads successful Quipu reads that have a stored `tool_response`.
 A read is decided by the same classifier `dp ingest` uses to keep a read's
 input: a tool whose name matches a `read_tools` glob and no `write_tools`
-glob, or a shell call whose `command_argv0` includes one of `read_programs`.
+glob, or a shell call whose `command_argv0` includes one of `read_programs`
+and whose kept input runs no write (see [dp ingest](./ingest.md)). A shell
+call without a kept input is not counted.
 
 Two extractors run over each response text:
 
@@ -81,6 +83,8 @@ Every name that belongs to another tool is configuration. Edit the table in
 | `read_tools` | none | Case-insensitive globs of read tool names |
 | `write_tools` | none | Globs that exclude a matching tool (writes) |
 | `read_programs` | none | Shell programs whose calls are reads |
+| `write_commands` | none | A read program's write subcommands, as leading words (`"tool create"`); a call using one is a write |
+| `read_paths` | none (every curl POST is a write) | Globs over URL paths; a curl POST is a read only to a matching path |
 | `job_record.job_id` | `job_id` | Path of the job id in a job record |
 | `job_record.seed` | `seed` | Path of the work item |
 | `job_record.attempt` | `attempt` | Path of the attempt |
@@ -97,7 +101,9 @@ task_prefixes = ["task-"]
 item_pattern = 'proj-[a-z0-9]{2,6}(?:\.[0-9]+)*'
 read_tools = ["mcp__*quipu*"]
 write_tools = ["*import*", "*episode*", "*share*", "*knot*", "*retract*"]
-read_programs = ["curl"]
+read_programs = ["tool", "curl"]
+write_commands = ["tool create", "tool update", "tool comment", "tool close"]
+read_paths = ["/search", "/query"]
 
 [entity_use.job_record]
 job_id = "name"

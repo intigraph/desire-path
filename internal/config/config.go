@@ -57,6 +57,12 @@ type EntityUse struct {
 	// ReadPrograms are shell programs (command_argv0) whose calls are reads.
 	// Default none.
 	ReadPrograms []string `toml:"read_programs,omitempty" json:"read_programs,omitempty"`
+	// WriteCommands are a read program's write subcommands, as leading
+	// words ("tool create"); a call matching one is a write. Default none.
+	WriteCommands []string `toml:"write_commands,omitempty" json:"write_commands,omitempty"`
+	// ReadPaths are glob patterns over URL paths; a curl POST is a read only
+	// when every URL it names matches one. Default none: every POST is a write.
+	ReadPaths []string `toml:"read_paths,omitempty" json:"read_paths,omitempty"`
 	// JobRecord gives the field paths of a job record for --jobs.
 	JobRecord JobRecordFields `toml:"job_record,omitempty" json:"job_record,omitempty"`
 }
