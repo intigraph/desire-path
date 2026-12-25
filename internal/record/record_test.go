@@ -501,3 +501,19 @@ func TestRecordWithOnlyUnknownFields(t *testing.T) {
 		t.Errorf("error %q should mention tool_name", err.Error())
 	}
 }
+
+func TestRecordAppliesPrivacyStep(t *testing.T) {
+	fs := &fakeStore{}
+	in := `{"tool_name":"Bash","tool_input":{"command":"x 'https://h/?key=fakeRecKey1'"},` +
+		`"error":"401 token=fakeRecToken2"}`
+	if _, err := Record(context.Background(), fs, strings.NewReader(in), ""); err != nil {
+		t.Fatal(err)
+	}
+	d := fs.recorded[0]
+	blob := string(d.ToolInput) + d.Error + string(d.Metadata)
+	for _, secret := range []string{"fakeRecKey1", "fakeRecToken2"} {
+		if strings.Contains(blob, secret) {
+			t.Errorf("credential %q stored: %s", secret, blob)
+		}
+	}
+}

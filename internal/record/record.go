@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/scbrown/desire-path/internal/ingest"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/source"
 	"github.com/scbrown/desire-path/internal/store"
@@ -73,6 +74,8 @@ func Record(ctx context.Context, s store.Store, input io.Reader, sourceName stri
 		}
 	}
 
+	// The same privacy step as ingest: no-store rule, then redaction.
+	ingest.PrepareDesire(&d)
 	if err := s.RecordDesire(ctx, d); err != nil {
 		return model.Desire{}, fmt.Errorf("storing desire: %w", err)
 	}

@@ -24,7 +24,7 @@
       "source": "internal/cli/root.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fcli%2Froot.go",
       "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection.",
-      "source_sha256": "45ed64b779cec7ed56688d1cc2fc5b80d681afc0b7ebd7ef542518be6681305e",
+      "source_sha256": "a278c0e2bb99179e7a5ba07e127d4ca541af0517f59e0b5dc12012a95b00697f",
       "properties": {
         "interfaceKind": "CLI",
         "publicName": "dp --db, --json and command tree"
@@ -34,8 +34,8 @@
       "kind": "interface",
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
-      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection and the hook time limit; legacy JSON loading is handled separately.",
-      "source_sha256": "0d1ef76b03db3d7fe9448579b502ca276088a897ec65da0a6fc3b2f8ffcccc2a",
+      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules and the hook time limit; legacy JSON loading is handled separately.",
+      "source_sha256": "5f83a1b3b564227bb8c8ade496cee414bf0f866b7efa08f9f2661eb4e7d83bd5",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "e16ae32d1996bbf227e63c848388e0b4bc00768344daf90dea2f6c3517a66896",
+      "source_sha256": "d1f6c4b43072d6c858beab7a5665167813f4714ff078a2cd12e6572010fc890d",
       "properties": {
         "startHereOrder": 2
       }

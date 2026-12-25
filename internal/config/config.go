@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/scbrown/desire-path/internal/redact"
 )
 
 // DefaultTurnLengthThreshold is the default minimum tool call count for a turn
@@ -30,6 +33,67 @@ type Config struct {
 	TurnLengthThreshold int      `toml:"turn_length_threshold,omitempty" json:"turn_length_threshold,omitempty"`
 	AutoCorrect         bool     `toml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
 	HookTimeLimit       string   `toml:"hook_time_limit,omitempty" json:"hook_time_limit,omitempty"`
+	// NoStore are extra tool-name glob patterns (or "source:<name>") whose
+	// calls are stored without input, response or error text.
+	NoStore []string `toml:"no_store,omitempty" json:"no_store,omitempty"`
+	// NoStoreDefaults is "off" to drop the built-in no-store patterns; empty
+	// or "on" keeps them.
+	NoStoreDefaults string `toml:"no_store_defaults,omitempty" json:"no_store_defaults,omitempty"`
+	// EntityUse is the [entity_use] table. It is edited in config.toml, not
+	// through dp config set.
+	EntityUse *EntityUse `toml:"entity_use,omitempty" json:"entity_use,omitempty"`
+}
+
+// NoStoreRule returns the no-store rule this configuration describes.
+func (c *Config) NoStoreRule() redact.NoStore {
+	return redact.NewNoStore(c.NoStoreDefaults != "off", c.NoStore)
+}
+
+// EntityUse configures job attribution, Quipu read-input capture and the
+// dp entity-use export. Every value that names another tool's shapes lives
+// here, so dp carries none of them. An empty field takes the neutral default
+// documented on it.
+type EntityUse struct {
+	// Enabled turns on dp entity-use. Off by default.
+	Enabled bool `toml:"enabled,omitempty" json:"enabled,omitempty"`
+	// AgentEnv and TaskEnv name the environment variables that carry the
+	// job's agent and task to the hook process. Default DP_AGENT, DP_TASK.
+	AgentEnv string `toml:"agent_env,omitempty" json:"agent_env,omitempty"`
+	TaskEnv  string `toml:"task_env,omitempty" json:"task_env,omitempty"`
+	// TaskPrefixes are stripped from a task to give its work item. Default none.
+	TaskPrefixes []string `toml:"task_prefixes,omitempty" json:"task_prefixes,omitempty"`
+	// ItemPattern is the work-item id regular expression. Default none: the
+	// item extractor is off.
+	ItemPattern string `toml:"item_pattern,omitempty" json:"item_pattern,omitempty"`
+	// ReadTools and WriteTools are case-insensitive glob patterns over tool
+	// names. A read is a tool matching a ReadTools pattern and no WriteTools
+	// pattern. Default none: no tool is a read.
+	ReadTools  []string `toml:"read_tools,omitempty" json:"read_tools,omitempty"`
+	WriteTools []string `toml:"write_tools,omitempty" json:"write_tools,omitempty"`
+	// ReadCommands is the closed allowlist of shell reads: a program and the
+	// leading words of a read subcommand ("tool show", "tool comments
+	// list"). A bare "curl" entry admits curl calls that pass the curl rule.
+	// A shell call that matches no entry is not a read. Default none.
+	ReadCommands []string `toml:"read_commands,omitempty" json:"read_commands,omitempty"`
+	// Flags and ValueFlags list, per program, the flags a read call may
+	// carry: ValueFlags take a value (--db x, --db=x), Flags do not. A call
+	// with a flag in neither list is not a read. Default none.
+	Flags      map[string][]string `toml:"flags,omitempty" json:"flags,omitempty"`
+	ValueFlags map[string][]string `toml:"value_flags,omitempty" json:"value_flags,omitempty"`
+	// ReadPaths are glob patterns over URL paths; a curl POST is a read only
+	// when every URL it names matches one. Default none: no POST is a read.
+	ReadPaths []string `toml:"read_paths,omitempty" json:"read_paths,omitempty"`
+	// JobRecord gives the field paths of a job record for --jobs.
+	JobRecord JobRecordFields `toml:"job_record,omitempty" json:"job_record,omitempty"`
+}
+
+// JobRecordFields are dotted paths into a job record; a segment ending in []
+// iterates an array. Defaults: job_id, seed, attempt, sessions[].
+type JobRecordFields struct {
+	JobID    string `toml:"job_id,omitempty" json:"job_id,omitempty"`
+	Seed     string `toml:"seed,omitempty" json:"seed,omitempty"`
+	Attempt  string `toml:"attempt,omitempty" json:"attempt,omitempty"`
+	Sessions string `toml:"sessions,omitempty" json:"sessions,omitempty"`
 }
 
 // EffectiveTurnLengthThreshold returns the configured threshold, or the default.
@@ -52,11 +116,13 @@ var validKeys = map[string]bool{
 	"remote_url":            true,
 	"turn_length_threshold": true,
 	"hook_time_limit":       true,
+	"no_store":              true,
+	"no_store_defaults":     true,
 }
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -202,6 +268,17 @@ func (c *Config) Get(key string) (string, error) {
 		return c.RemoteURL, nil
 	case "hook_time_limit":
 		return c.HookTimeLimit, nil
+	case "no_store":
+		if len(c.NoStore) == 0 {
+			return "", nil
+		}
+		b, err := json.Marshal(c.NoStore)
+		if err != nil {
+			return "", fmt.Errorf("marshaling no_store: %w", err)
+		}
+		return string(b), nil
+	case "no_store_defaults":
+		return c.NoStoreDefaults, nil
 	case "turn_length_threshold":
 		if c.TurnLengthThreshold == 0 {
 			return "", nil
@@ -272,6 +349,29 @@ func (c *Config) Set(key, value string) error {
 			}
 		}
 		c.HookTimeLimit = value
+	case "no_store":
+		if value == "" {
+			c.NoStore = nil
+			break
+		}
+		var patterns []string
+		if err := json.Unmarshal([]byte(value), &patterns); err != nil {
+			return fmt.Errorf("no_store must be a JSON array of patterns, e.g. '[\"mcp__*crm*\",\"source:cursor\"]': %w", err)
+		}
+		for i, p := range patterns {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("no_store[%d]: pattern must be non-empty", i)
+			}
+			if _, err := path.Match(strings.TrimPrefix(p, "source:"), ""); err != nil {
+				return fmt.Errorf("no_store[%d]: bad pattern %q: %w", i, p, err)
+			}
+		}
+		c.NoStore = patterns
+	case "no_store_defaults":
+		if value != "" && value != "on" && value != "off" {
+			return fmt.Errorf("no_store_defaults must be \"on\" or \"off\", got %q", value)
+		}
+		c.NoStoreDefaults = value
 	case "turn_length_threshold":
 		if value == "" {
 			c.TurnLengthThreshold = 0

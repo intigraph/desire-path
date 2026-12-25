@@ -117,6 +117,8 @@ func (s *Server) handleRecordDesire(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body: %v", err)
 		return
 	}
+	// Same no-store rule and credential redaction as POST /ingest.
+	ingest.PrepareDesire(&d)
 	if err := s.store.RecordDesire(r.Context(), d); err != nil {
 		writeErr(w, http.StatusInternalServerError, "recording desire: %v", err)
 		return
@@ -277,6 +279,8 @@ func (s *Server) handleRecordInvocation(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid request body: %v", err)
 		return
 	}
+	// Same no-store rule and credential redaction as POST /ingest.
+	ingest.PrepareInvocation(&inv)
 	if err := s.store.RecordInvocation(r.Context(), inv); err != nil {
 		writeErr(w, http.StatusInternalServerError, "recording invocation: %v", err)
 		return
