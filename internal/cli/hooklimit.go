@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/scbrown/desire-path/internal/config"
@@ -250,6 +251,14 @@ wait:
 	if h.passThrough.Load() || err == nil {
 		return err
 	}
+	// An error after the invocation row was written (a failed call's desire
+	// that could not be stored) leaves the call partly recorded, whatever
+	// caused it.
+	if h.invocationStored.Load() && !h.recorded.Load() {
+		countHookMiss(stderr, sourceName, missPartial)
+		fmt.Fprintf(stderr, "dp: call only partly recorded (the call goes on): %v\n", err)
+		return nil
+	}
 	countHookMiss(stderr, sourceName, classifyHookErr(err))
 	fmt.Fprintf(stderr, "dp: call not recorded (the call goes on): %v\n", err)
 	return nil
@@ -273,14 +282,32 @@ func classifyHookErr(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return missTimeout
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) || storeMode == "remote" && strings.Contains(msg, "remote") {
+	if networkCause(err) {
 		return missRemoteUnreachable
 	}
 	if tagged {
 		return he.reason
 	}
 	return missOther
+}
+
+// networkCause reports whether err comes from the network itself: a dial,
+// DNS, timeout or connection error. An answer from the remote store, such as
+// a 5xx status, is not one: the store was reached.
+func networkCause(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	for _, errno := range []error{
+		syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED,
+		syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT,
+	} {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	return false
 }
 
 // hookMissPath is the counter file next to the local database.
