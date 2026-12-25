@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -102,20 +103,20 @@ func spoolCall(raw []byte, sourceName string) error {
 		}
 	}
 	dir := spoolPath()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := makePrivateDir(dir); err != nil {
+		return missed(missSpoolUnavailable, err)
+	}
+	data, err := json.Marshal(call)
+	if err != nil {
 		return missed(missSpoolUnavailable, err)
 	}
 	st, err := readSpool(dir)
 	if err != nil {
 		return missed(missSpoolUnavailable, err)
 	}
-	if st.Waiting >= spoolMaxFiles || st.bytes+int64(len(raw)) > spoolMaxBytes {
+	if st.Waiting >= spoolMaxFiles || st.bytes+int64(len(data)) > spoolMaxBytes {
 		startDrain()
 		return missed(missSpoolFull, fmt.Errorf("%d calls (%d bytes) already wait in %s", st.Waiting, st.bytes, dir))
-	}
-	data, err := json.Marshal(call)
-	if err != nil {
-		return missed(missSpoolUnavailable, err)
 	}
 	// The name sorts by time. The file gets it only once it is complete, so a
 	// drain never reads half a call.
@@ -129,6 +130,25 @@ func spoolCall(raw []byte, sourceName string) error {
 		return missed(missSpoolUnavailable, err)
 	}
 	startDrain()
+	return nil
+}
+
+// makePrivateDir makes dir for the owner alone, also when it was there before
+// with wider rights.
+func makePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(dir, 0o700)
+	}
 	return nil
 }
 
@@ -282,9 +302,9 @@ func drainLocked(stderr io.Writer, linger time.Duration) (stored int, err error)
 			src, err := drainOne(stderr, s, filepath.Join(spoolPath(), name))
 			if err != nil {
 				last = err
-				// One call that cannot be stored does not hold up the others,
-				// but a store that takes none is left alone.
-				if failed++; failed >= 3 {
+				// Calls that cannot be stored do not hold up the others, but a
+				// store that nobody can reach now is left alone.
+				if failed++; failed >= 3 && storeAway(err) {
 					break
 				}
 				continue
@@ -302,6 +322,16 @@ func drainLocked(stderr io.Writer, linger time.Duration) (stored int, err error)
 		}
 		idle = time.Now()
 	}
+}
+
+// storeAway tells a store that takes no call at the moment from a call that the
+// store refuses.
+func storeAway(err error) bool {
+	switch classifyHookErr(err) {
+	case missStoreBusy, missRemoteUnreachable, missTimeout:
+		return true
+	}
+	return false
 }
 
 // drainOne stores one call and removes its file. It returns the source of a

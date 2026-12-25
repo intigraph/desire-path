@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/scbrown/desire-path/internal/model"
+	"github.com/scbrown/desire-path/internal/server"
 	"github.com/scbrown/desire-path/internal/store"
 )
 
@@ -397,5 +399,98 @@ func TestTheDrainRemovesHalfWrittenCalls(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("a file that is being written was removed: %v", err)
+	}
+}
+
+// A folder that was there before with wider rights is made private; a link to
+// another place is not used.
+func TestTheSpoolFolderIsMadePrivate(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := os.Mkdir(spoolPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoolCall([]byte(failedClaudeCall("t1")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(spoolPath()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, %v", info.Mode().Perm(), err)
+	}
+	if err := os.RemoveAll(spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.Symlink(other, spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoolCall([]byte(failedClaudeCall("t2")), "claude-code"); err == nil {
+		t.Error("the call was put down behind a link")
+	}
+	if left, _ := os.ReadDir(other); len(left) != 0 {
+		t.Errorf("%d files behind the link", len(left))
+	}
+}
+
+// Calls that the store refuses for good stay for a later try, and the calls
+// behind them are stored.
+func TestRefusedCallsHoldNothingUp(t *testing.T) {
+	spoolEnvForTest(t)
+	rowsOf(t)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON invocations WHEN NEW.metadata LIKE '%refused%' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"refused1", "refused2", "refused3", "refused4", "good"} {
+		if _, err := runIngestHook(t, "claude-code", failedClaudeCall(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := drainNow(t); n != 1 || err == nil {
+		t.Errorf("drained %d, %v", n, err)
+	}
+	if inv, _ := rowsOf(t); len(inv) != 1 || waiting(t).Waiting != 4 {
+		t.Errorf("rows %d, waiting %d", len(inv), waiting(t).Waiting)
+	}
+}
+
+// A call that a remote store has already is not taken for a failure either.
+func TestARepeatedCallToARemoteStore(t *testing.T) {
+	spoolEnvForTest(t)
+	kept, err := store.New(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.Close()
+	srv := httptest.NewServer(server.New(kept).Handler())
+	defer srv.Close()
+	oldMode, oldURL := storeMode, remoteURL
+	storeMode, remoteURL = "remote", srv.URL
+	t.Cleanup(func() { storeMode, remoteURL = oldMode, oldURL })
+	if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t1")); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(spoolPath(), waiting(t).names[0])
+	file, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := os.WriteFile(name, file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := drainNow(t); n != 1 || err != nil {
+			t.Fatalf("drained %d, %v", n, err)
+		}
+	}
+	inv, err := kept.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	des, err := kept.ListDesires(context.Background(), store.ListOpts{})
+	if err != nil || len(inv) != 1 || len(des) != 1 || waiting(t).Waiting != 0 {
+		t.Fatalf("rows %d, desires %d, waiting %d, %v", len(inv), len(des), waiting(t).Waiting, err)
 	}
 }
