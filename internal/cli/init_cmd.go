@@ -246,13 +246,18 @@ func runInit(name string, trackAll bool, settingsPath string, env map[string]str
 	}
 	installed, err := installer.IsInstalled(configDir)
 	if err == nil && installed && len(env) == 0 {
+		warnings := initWarnings(name, settingsPath)
 		if jsonOutput {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
-			return enc.Encode(map[string]interface{}{
+			out := map[string]interface{}{
 				"status": "already_configured",
 				"source": name,
-			})
+			}
+			if len(warnings) > 0 {
+				out["warnings"] = warnings
+			}
+			return enc.Encode(out)
 		}
 		fmt.Fprintf(os.Stdout, "hooks already configured for %s\n", name)
 		return nil
@@ -263,18 +268,91 @@ func runInit(name string, trackAll bool, settingsPath string, env map[string]str
 		return err
 	}
 
+	warnings := initWarnings(name, settingsPath)
 	if jsonOutput {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]interface{}{
+		out := map[string]interface{}{
 			"status":    "configured",
 			"source":    name,
 			"track_all": trackAll,
-		})
+		}
+		if len(warnings) > 0 {
+			out["warnings"] = warnings
+		}
+		return enc.Encode(out)
 	}
 	fmt.Fprintf(os.Stdout, "Source %q integration configured!\n", name)
 	fmt.Fprintf(os.Stdout, "All tool invocations will be recorded (PostToolUse + PostToolUseFailure).\n")
 	fmt.Fprintf(os.Stdout, "View them with:   dp list\n")
 	fmt.Fprintf(os.Stdout, "Analyze patterns: dp paths\n")
 	return nil
+}
+
+// initWarnings checks the configuration init just wrote or found, and prints
+// each problem to stderr. For codex it is a call recorded twice: init writes
+// the tool-use hook to one config.toml, and a rendered hook bundle may have
+// put the same hook in another file the same Codex process reads (the user
+// config under CODEX_HOME, or the project's .codex/config.toml). Codex runs
+// both, and each run stores the call. dp warns rather than dropping one of
+// the two rows, because both hooks run at once and neither can tell which is
+// the other's copy.
+func initWarnings(name, settingsPath string) []string {
+	if name != "codex" {
+		return nil
+	}
+	var warnings []string
+	if w := codexDuplicateToolUseWarning(codexConfigLayers(settingsPath)); w != "" {
+		warnings = append(warnings, w)
+		fmt.Fprintf(os.Stderr, "dp: warning: %s\n", w)
+	}
+	return warnings
+}
+
+// codexConfigLayers lists the config.toml files one Codex process reads, each
+// once: the file init was told to write, the user config (under CODEX_HOME
+// when it is set, which Codex then reads in place of ~/.codex) and the
+// project's .codex/config.toml.
+func codexConfigLayers(settingsPath string) []string {
+	candidates := []string{settingsPath, hooksConfigPath("codex", false), hooksConfigPath("codex", true)}
+	seen := map[string]bool{}
+	var layers []string
+	for _, path := range candidates {
+		if path == "" {
+			continue
+		}
+		key := path
+		if abs, err := filepath.Abs(path); err == nil {
+			key = abs
+		}
+		if resolved, err := filepath.EvalSymlinks(key); err == nil {
+			key = resolved
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		layers = append(layers, path)
+	}
+	return layers
+}
+
+// codexDuplicateToolUseWarning returns a warning when the files together run
+// dp's Codex tool-use hook more than once, or "" when they do not.
+func codexDuplicateToolUseWarning(paths []string) string {
+	total := 0
+	var where []string
+	for _, path := range paths {
+		n, err := source.CodexToolUseHookCount(path)
+		if err != nil || n == 0 {
+			continue
+		}
+		total += n
+		where = append(where, fmt.Sprintf("%s (%d)", path, n))
+	}
+	if total < 2 {
+		return ""
+	}
+	return fmt.Sprintf("Codex runs %q %d times on PostToolUse, so every Codex tool call is recorded %d times: %s. Keep one: remove it from the other files.",
+		"dp adoption-hook --phase post", total, total, strings.Join(where, ", "))
 }

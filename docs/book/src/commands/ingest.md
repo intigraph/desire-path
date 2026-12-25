@@ -98,9 +98,16 @@ substitution (`$(…)`, `` `…` ``, `<(…)`), a function, a declaration
 With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
-Before it is stored, credential values in the input are replaced with
-`<redacted>`: `Authorization` (with its `Bearer`, `Basic` or `Token` scheme),
-`Cookie` (the whole value), `PRIVATE-TOKEN`, a bare `Token` header and other
+A kept input goes through three steps, in this order. First the no-store
+rule: a no-store tool keeps no input at all (see
+[Stored text and privacy](../privacy.md)). Then the size limit, measured on the
+input as the harness sent it, before any redaction: an input over 64 KiB is
+recorded as `tool_input_omitted: "oversize"` and its text is not stored. Last,
+an input within the limit has its credential values replaced with
+`<redacted>`; the same pass then runs once more over the whole row (input,
+error text and metadata) as it is written. The values replaced are
+`Authorization` (with its `Bearer`, `Basic` or `Token` scheme), `Cookie` (the
+whole value), `PRIVATE-TOKEN`, a bare `Token` header and other
 token or key headers; inside a `curl` command, its `-u`/`--user`,
 `-b`/`--cookie` and `--oauth2-bearer` values (other programs' `-u` only when
 it carries `user:password`); secret query or form parameters, bare or quoted
@@ -111,9 +118,8 @@ token, password, secret, authorization, cookie, credential or key; and JSON
 keys of the input whose name says token, password, secret, cookie or
 credential, or ends in `key` (`private_key`, `sshKey`). The rules live in one
 package, `internal/redact`, shared with stored responses; the key-suffix and
-`key=` rules apply to inputs only, since a response's `key` is often data. An
-input over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
-response, the input stays in the local store; ingest sends it nowhere.
+`key=` rules apply to inputs only, since a response's `key` is often data.
+Like the response, the input stays in the local store; ingest sends it nowhere.
 
 Inputs are kept only in a local store. With `store_mode = "remote"` every row
 is sent to `dp serve`, so ingest keeps no input at all; job attribution and
@@ -137,6 +143,11 @@ call's response is only its output, so its exit code is read from the call's
 dp waits up to one second for it, cut short so that 300 ms of the hook's total
 time limit remain for writing the row. `outcome_source` in metadata says which was
 used, and `unknown` means the record did not appear in time (not a failure).
+Such a call is stored as a call without an error, labelled `unknown`, on
+purpose: nearly every Codex call succeeds, so recording a call whose outcome
+was not seen as failed would invent failures. A count of failures leaves these
+calls out; select `outcome_source = "unknown"` to see how many outcomes were
+not known.
 
 The recording command is `dp adoption-hook --phase post`, the line dp's hook
 bundle already registers on Codex's `PostToolUse` for every tool, and the line
@@ -145,12 +156,30 @@ Codex asks no new hook-trust question. Claude Code payloads reaching the same
 command are left to their own ingest hook. `dp ingest --source codex` also
 accepts a `PostToolUse` payload.
 
+Codex runs every hook it finds, so the line must be there once. When
+`dp init --source codex` finds it more than once across the files one Codex
+process reads (the file it writes, the user config under `CODEX_HOME` or
+`~/.codex`, and the project's `.codex/config.toml`), for example because a
+rendered hook bundle put it in a second file, it warns on stderr (and under
+`warnings` with `--json`) that each call would be recorded that many times.
+dp warns rather than dropping one of the rows: the two hooks run at the same
+time, and neither can tell that the other is a copy. Remove the line from all
+but one file.
+
 A Codex hook fails open under the same total time limit as every tool-call
 hook; see [Hook time limit](#hook-time-limit) below.
 
 Responses of mail, calendar, drive, docs, browser and computer-use tools are not
 stored (`tool_response_withheld`); the call, its outcome and its input are, and
-an MCP error message from such a tool is replaced by a generic one.
+an MCP error message from such a tool is replaced by a generic one. The rule
+fails closed: the tool name is lower-cased, every character that is not a
+letter or digit is removed, and the name is withheld if what is left contains
+`mail`, `calendar`, `gcal`, `drive`, `docs`, `browser`, `chrome`, `playwright`
+or `computeruse` anywhere. So `google_drive`, `gmailapi`, `GDOCSReader`,
+`onedriveclient`, `computer-use` and `browserbase_session_create` are withheld,
+and so is an ordinary name that happens to contain a marker, such as
+`mailer_config_lint`. The only exceptions are a short list of exact, whole tool
+names known to be safe: `docstring_check`, `list_drivers` and `screwdriver`.
 
 ## Hook time limit
 
@@ -159,7 +188,17 @@ for Codex) has one total time limit for the whole run, measured from the start
 of the dp process: reading stdin, extracting fields, applying the no-store rule
 and credential redaction ([Stored text and privacy](../privacy.md)), opening
 the store, writing the record and any network round trip together. The default
-is one second.
+is one second. A run that is not known to be a hook before its input is read
+starts counting once the input shows it is one: `dp ingest` without a
+harness's hook signal. The limit of `dp adoption-hook --phase post` always
+counts from the start of the process, reading stdin included, whatever the
+environment says (a Codex process started from a Claude Code session inherits
+`CLAUDE_PROJECT_DIR`). The same line also runs under Claude Code, so the run is
+told apart by its own payload: once a top-level `transcript_path` that is not
+a Codex rollout, or a `hook_event_name` other than `PostToolUse`, has arrived,
+the run is not a Codex call, and a limit that runs out ends it without counting
+a miss. A payload that never arrives, or stalls before either field, is
+counted as a Codex timeout.
 A missed record is better than a waiting agent.
 
 When the limit runs out, or the record cannot be written (a busy or unavailable
@@ -169,6 +208,9 @@ stderr line. The miss is counted under one reason from a fixed set: `timeout`,
 `store_busy`, `store_unavailable`, `store_migrating`, `remote_unreachable`,
 `input_unreadable`, `payload_invalid`, `panic`, `partial`, `adoption_abandoned`,
 `spool_full`, `spool_unavailable`, `other`. [`dp stats`](stats.md) shows the counts.
+`remote_unreachable` is a network cause only (a dial, DNS, timeout or
+connection error); an answer from the remote store, such as a 5xx status, is
+not counted as one.
 
 The count is one line appended to `hook-misses.log` next to the database
 (`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
@@ -176,8 +218,9 @@ even when the store is the reason. The append has its own 50 ms cap; a counter
 that cannot be written is reported on stderr and dropped, never waited on.
 A limit that runs out after the record is written (for example during the
 metrics push) is not a miss, with two exceptions. If only the invocation row
-was written and the limit ran out before the rest of the record (a failed
-call's desire), the miss is counted as `partial`. If the Codex call was
+was written and the limit ran out, or an error stopped the hook, before the
+rest of the record (a failed call's desire), the miss is counted as `partial`,
+whatever the cause. If the Codex call was
 recorded but the limit ran out while the adoption collector
 (`DP_SIGNPOST_ADOPTION_DIR`) was still observing it, the lost observation is
 counted as `adoption_abandoned`.

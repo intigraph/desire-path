@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/scbrown/desire-path/internal/config"
@@ -126,10 +127,14 @@ func missed(reason string, err error) error {
 // hookRun is the state one hook invocation shares with its time limit.
 type hookRun struct {
 	arm              chan time.Time
+	armedAt          atomic.Pointer[time.Time]
 	passThrough      atomic.Bool
 	recorded         atomic.Bool
 	invocationStored atomic.Bool
 	adopting         atomic.Bool
+	// otherHarness says the input read so far is another harness's payload,
+	// not a Codex call: a limit that runs out then ends the run uncounted.
+	otherHarness atomic.Bool
 }
 
 // notAHook marks this run as an ordinary command, not a harness hook (for
@@ -140,11 +145,25 @@ func (h *hookRun) notAHook() { h.passThrough.Store(true) }
 // armNow starts the time limit from now. A run whose hook signal was absent
 // calls it once its input turns out to be a hook payload, so the time spent
 // reading that input never counts against it.
-func (h *hookRun) armNow() {
-	select {
-	case h.arm <- time.Now():
-	default:
+func (h *hookRun) armNow() { h.armAt(time.Now()) }
+
+// armAt starts the time limit from start, once; a later call does nothing.
+func (h *hookRun) armAt(start time.Time) {
+	if !h.armedAt.CompareAndSwap(nil, &start) {
+		return
 	}
+	h.arm <- start
+}
+
+// limitStart is where this run's time limit counts from: when it was armed,
+// or now for a run not armed yet.
+func (h *hookRun) limitStart() time.Time {
+	if h != nil {
+		if at := h.armedAt.Load(); at != nil {
+			return *at
+		}
+	}
+	return time.Now()
 }
 
 // hookSignalEnv names environment variables a harness sets for the hook
@@ -200,7 +219,7 @@ func (h *hookRun) markAdopting() { h.adopting.Store(true) }
 func runHook(stderr io.Writer, sourceName string, limit time.Duration, signalled bool, fn func(*hookRun) error) error {
 	h := &hookRun{arm: make(chan time.Time, 1)}
 	if signalled {
-		h.arm <- hookClockStart()
+		h.armAt(hookClockStart())
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -243,12 +262,24 @@ wait:
 			fmt.Fprintf(stderr, "dp: call only partly recorded (the call goes on): time limit of %v reached\n", limit)
 			return nil
 		}
+		if h.otherHarness.Load() {
+			fmt.Fprintf(stderr, "dp: hook time limit (%v) reached on another harness's payload\n", limit)
+			return nil
+		}
 		countHookMiss(stderr, sourceName, missTimeout)
 		fmt.Fprintf(stderr, "dp: call not recorded (the call goes on): time limit of %v reached\n", limit)
 		return nil
 	}
 	if h.passThrough.Load() || err == nil {
 		return err
+	}
+	// An error after the invocation row was written (a failed call's desire
+	// that could not be stored) leaves the call partly recorded, whatever
+	// caused it.
+	if h.invocationStored.Load() && !h.recorded.Load() {
+		countHookMiss(stderr, sourceName, missPartial)
+		fmt.Fprintf(stderr, "dp: call only partly recorded (the call goes on): %v\n", err)
+		return nil
 	}
 	countHookMiss(stderr, sourceName, classifyHookErr(err))
 	fmt.Fprintf(stderr, "dp: call not recorded (the call goes on): %v\n", err)
@@ -273,14 +304,32 @@ func classifyHookErr(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return missTimeout
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) || storeMode == "remote" && strings.Contains(msg, "remote") {
+	if networkCause(err) {
 		return missRemoteUnreachable
 	}
 	if tagged {
 		return he.reason
 	}
 	return missOther
+}
+
+// networkCause reports whether err comes from the network itself: a dial,
+// DNS, timeout or connection error. An answer from the remote store, such as
+// a 5xx status, is not one: the store was reached.
+func networkCause(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	for _, errno := range []error{
+		syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED,
+		syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT,
+	} {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	return false
 }
 
 // hookMissPath is the counter file next to the local database.

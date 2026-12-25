@@ -11,16 +11,9 @@ import (
 )
 
 // redactionStall, when set, runs at the start of every redaction pass. It is
-// nil outside tests; SetRedactionStall sets it so a test can prove that a
-// slow redaction pass stays inside the hook's time limit.
+// nil outside tests; a test sets it (see export_test.go) to prove that the
+// redaction pass runs inside IngestFields.
 var redactionStall atomic.Pointer[func()]
-
-// SetRedactionStall makes every redaction pass call stall first, and returns
-// the function that removes it. For tests only.
-func SetRedactionStall(stall func()) (restore func()) {
-	redactionStall.Store(&stall)
-	return func() { redactionStall.Store(nil) }
-}
 
 var (
 	policyMu sync.RWMutex

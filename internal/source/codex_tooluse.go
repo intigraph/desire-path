@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Codex has no PostToolUseFailure event: PostToolUse fires for every
@@ -35,20 +37,47 @@ var codexExitHeader = regexp.MustCompile(`\AExit code: (-?[0-9]+)\b`)
 // privateContentMarkers name tools whose responses carry a person's mail,
 // calendar, documents or browsing. Their response text is never stored; the
 // call itself (name, session, outcome) still is.
+//
+// The rule fails closed: the whole tool name is lower-cased, every character
+// that is not a letter or digit is removed, and a marker found anywhere in
+// what is left hides the tool. So gmailapi, onedriveclient, GDOCSReader,
+// computer_use and computer-use are all hidden, as is any ordinary name that
+// happens to contain a marker. There are no word-level exemptions.
 var privateContentMarkers = []string{
 	"mail", "calendar", "gcal", "drive", "docs", "browser", "chrome",
-	"playwright", "computer_use", "computer-use", "computeruse",
+	"playwright", "computeruse",
+}
+
+// safeToolNames are the only exceptions: exact, whole tool names (compared
+// as written, case included) known to carry no private content though they
+// contain a marker. Anything else that contains a marker is hidden.
+var safeToolNames = map[string]bool{
+	"docstring_check": true, // a linter for code docstrings
+	"list_drivers":    true, // lists hardware drivers
+	"screwdriver":     true, // a build tool
 }
 
 // PrivateContentTool reports whether a tool's response must not be stored.
 func PrivateContentTool(toolName string) bool {
-	name := strings.ToLower(toolName)
-	for _, marker := range privateContentMarkers {
-		if strings.Contains(name, marker) {
-			return true
+	folded := foldToolName(toolName)
+	for _, m := range privateContentMarkers {
+		if strings.Contains(folded, m) {
+			return !safeToolNames[toolName]
 		}
 	}
 	return false
+}
+
+// foldToolName lower-cases name and drops every character that is not a
+// letter or digit, so separators and case cannot hide a marker.
+func foldToolName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // knownCodexToolUseFields map to universal Fields; the rest goes into Extra.
@@ -173,11 +202,24 @@ func codexResponseOutcome(response json.RawMessage, private bool) (string, strin
 				break
 			}
 		}
-		if len(msg) > 500 {
-			msg = msg[:500]
-		}
+		msg = truncateUTF8(msg, codexErrorLimit)
 	}
 	return msg, "mcp-isError"
+}
+
+// codexErrorLimit bounds the MCP error text kept as a call's error, in bytes.
+const codexErrorLimit = 500
+
+// truncateUTF8 cuts s to at most limit bytes without splitting a rune.
+func truncateUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // codexRolloutOutcome finds the item_completed record whose item.id is id,
