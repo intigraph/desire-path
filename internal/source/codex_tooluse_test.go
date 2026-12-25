@@ -2,11 +2,13 @@ package source
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -213,7 +215,7 @@ func TestCodexMCPErrorTextIsCutOnARuneBoundary(t *testing.T) {
 	}
 }
 
-func TestPrivateContentToolMatchesWholeWords(t *testing.T) {
+func TestPrivateContentToolFailsClosed(t *testing.T) {
 	for _, tool := range []string{
 		"mcp__codex_apps__gmail_search_emails", "mcp__claude_ai_Gmail__search_threads",
 		"mcp__mail__send", "send_email", "sendMail", "mcp__google_calendar__list_events",
@@ -221,15 +223,21 @@ func TestPrivateContentToolMatchesWholeWords(t *testing.T) {
 		"mcp__claude_ai_Claude_Docs__read", "google-docs", "mcp__playwright__browser_snapshot",
 		"mcp__Claude_Browser__click", "mcp__claude-in-chrome__read_page", "mcp__chrome__get_page_text",
 		"mcp__computer_use__screenshot", "computer-use", "computeruse",
+		// A marker inside an ordinary word still hides the tool: only an
+		// exact allow-listed name is exempt.
+		"mcp__lint__docstring_check", "mcp__hw__list_drivers", "mcp__build__screwdriver",
+		"mcp__repo__mailer_config_lint", "mcp__x__dockerdocsite", "Docstring_Check",
+		"docstring_check2", "list_drivers_all", "my_screwdriver",
+		// Separators split inside a marker do not hide it.
+		"ma_il", "G-Drive", "play.wright", "computer__use",
 	} {
 		if !PrivateContentTool(tool) {
 			t.Errorf("%s: a private-content tool must be withheld", tool)
 		}
 	}
 	for _, tool := range []string{
-		"Bash", "apply_patch", "mcp__homelab__quipu_search", "mcp__lint__docstring_check",
-		"mcp__hw__list_drivers", "mcp__build__screwdriver", "mcp__term__chromatic",
-		"mcp__repo__mailer_config_lint", "mcp__x__computers", "mcp__x__dockerdocsite",
+		"Bash", "apply_patch", "mcp__homelab__quipu_search", "mcp__term__chromatic",
+		"mcp__x__computers", "docstring_check", "list_drivers", "screwdriver",
 	} {
 		if PrivateContentTool(tool) {
 			t.Errorf("%s: an ordinary tool must keep its response", tool)
@@ -260,7 +268,7 @@ var realToolNames = []string{
 	"mcp__acme__fetch", "mcp__acme_crm__get", "mcp__bobbin__read_chunk", "mcp__custom__ReadFile",
 	"mcp__example__quipu_query", "mcp__forgejo__get_me", "mcp__lifegraph__query",
 	"mcp__memory__search", "mcp__node_repl__js", "mcp__postgres__query",
-	"mcp__homelab__quipu_search", "mcp__homelab__quipu_query", "mcp__homelab__service_health",
+	"mcp__homelab__quipu_search", "mcp__homelab__quipu_query",
 	"mcp__quipu__quipu_query", "mcp__quipu__quipu_import_promote", "mcp__claude_ai_quipu__ask",
 	"mcp__x__computers", "mcp__term__chromatic",
 	"mcp__chrome__get_page_text", "mcp__claude_ai_Claude_Docs__read",
@@ -280,22 +288,16 @@ var realToolNames = []string{
 	"mcp__gdocs__get", "mcp__webmail__inbox", "get_mailbox", "mcp__icalendar__parse",
 	"PlayWright_click", "mcp__headlessbrowser__open", "mcp__chromedriver__run",
 	"mcp__x__get_emails", "mcp__x__mail_merge", "mcp__x__gcalendar_list",
-	// The substring rule hid these, but each is an ordinary word.
 	"mcp__lint__docstring_check", "mcp__hw__list_drivers", "mcp__build__screwdriver",
 	"mcp__repo__mailer_config_lint", "mcp__x__dockerdocsite",
 }
 
-// ordinaryOldHits are the only names in realToolNames the substring rule hid
-// that the word rule deliberately keeps: a marker inside an ordinary word.
-var ordinaryOldHits = map[string]bool{
-	"mcp__lint__docstring_check": true, "mcp__hw__list_drivers": true,
-	"mcp__build__screwdriver": true, "mcp__repo__mailer_config_lint": true,
-	"mcp__x__dockerdocsite": true,
-}
-
+// The new rule must hide every name the substring rule hid, in the fixtures
+// and in the reviewer's examples, and keep every name it kept, except the
+// exact allow-listed names (none of which the fixtures use under that name).
 func TestPrivateContentToolHidesEveryNameTheSubstringRuleHid(t *testing.T) {
 	hits := 0
-	for _, tool := range realToolNames {
+	for _, tool := range append(append([]string(nil), realToolNames...), reviewerLeaks...) {
 		if !oldPrivateContentTool(tool) {
 			if PrivateContentTool(tool) {
 				t.Errorf("%s: hidden, though the substring rule kept it", tool)
@@ -303,22 +305,79 @@ func TestPrivateContentToolHidesEveryNameTheSubstringRuleHid(t *testing.T) {
 			continue
 		}
 		hits++
-		if ordinaryOldHits[tool] {
-			if PrivateContentTool(tool) {
-				t.Errorf("%s: an ordinary word must not hide its tool", tool)
-			}
-			continue
-		}
 		if !PrivateContentTool(tool) {
 			t.Errorf("%s: the substring rule hid it, and it must stay hidden", tool)
 		}
 	}
-	for tool := range ordinaryOldHits {
-		if !oldPrivateContentTool(tool) {
-			t.Errorf("%s: listed as an ordinary hit, but the substring rule kept it", tool)
+	if hits < 60 {
+		t.Fatalf("only %d names were hidden by the substring rule: the table lost its private names", hits)
+	}
+}
+
+// For any name built from a marker with any prefix and suffix, any case and
+// any separators or digits around and inside it, the tool is hidden unless
+// its whole name is on the allow-list.
+func TestPrivateContentToolPropertyMarkerAlwaysHides(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, uint64(time.Now().UnixNano())))
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.: /"
+	const seps = "_-.: /__"
+	randText := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = alphabet[rng.IntN(len(alphabet))]
+		}
+		return string(b)
+	}
+	randCase := func(s string) string {
+		b := []byte(s)
+		for i := range b {
+			if rng.IntN(2) == 0 {
+				b[i] = byte(unicode.ToUpper(rune(b[i])))
+			}
+		}
+		return string(b)
+	}
+	markers := []string{
+		"mail", "calendar", "gcal", "drive", "docs", "browser", "chrome",
+		"playwright", "computer_use", "computer-use", "computeruse",
+	}
+	for i := 0; i < 20000; i++ {
+		marker := randCase(markers[rng.IntN(len(markers))])
+		// Separators may also fall inside the marker.
+		var m strings.Builder
+		for j, r := range marker {
+			if j > 0 && rng.IntN(6) == 0 {
+				m.WriteByte(seps[rng.IntN(len(seps))])
+			}
+			m.WriteRune(r)
+		}
+		name := randText(rng.IntN(12)) + m.String() + randText(rng.IntN(12))
+		if got, want := PrivateContentTool(name), !safeToolNames[name]; got != want {
+			t.Fatalf("PrivateContentTool(%q) = %v, want %v", name, got, want)
 		}
 	}
-	if hits < 50 {
-		t.Fatalf("only %d names were hidden by the substring rule: the table lost its private names", hits)
+	for name := range safeToolNames {
+		if PrivateContentTool(name) {
+			t.Errorf("%s: an allow-listed name must keep its response", name)
+		}
+		if !oldPrivateContentTool(name) {
+			t.Errorf("%s: allow-listed, but it contains no marker", name)
+		}
+	}
+}
+
+// reviewerLeaks are names a marker hides only when it is matched anywhere in
+// the name, not at the edge of one word.
+var reviewerLeaks = []string{
+	"mcp__gmailapi__send", "mcp__onedriveclient__get", "mcp__googledriveapi__list",
+	"mcp__mymailbox__list", "mcp__gmail2go__x", "GMAILSearch", "GDOCSReader",
+	"ONEDRIVEClient", "mcp__mailer__inbox", "dockerdocsite",
+}
+
+func TestPrivateContentToolHidesMarkersInsideWords(t *testing.T) {
+	for _, tool := range reviewerLeaks {
+		if !PrivateContentTool(tool) {
+			t.Errorf("%s: a marker inside a word must still hide the tool", tool)
+		}
 	}
 }

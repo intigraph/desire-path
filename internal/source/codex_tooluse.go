@@ -38,95 +38,46 @@ var codexExitHeader = regexp.MustCompile(`\AExit code: (-?[0-9]+)\b`)
 // calendar, documents or browsing. Their response text is never stored; the
 // call itself (name, session, outcome) still is.
 //
-// A marker is matched against each word of the tool name (see
-// toolNameParts), not against the whole name, so a marker inside an
-// unrelated word does not hide a tool. Edge markers hide a word that starts
-// or ends with them: "mail" hides gmail, hotmail, protonmail and mailbox,
-// "drive" hides googledrive and onedrive, "docs" hides gdocs. Inner markers
-// hide a word that contains them anywhere: calendars, browserbase,
-// googlecalendar. Trailing digits are ignored, so gmail2 is mail too.
-var (
-	privateEdgeMarkers  = []string{"mail", "mails", "drive", "drives", "docs", "gcal"}
-	privateInnerMarkers = []string{"calendar", "browser", "chrome", "playwright", "computeruse"}
-	// ordinaryWords start or end with an edge marker but name no private
-	// content: a mail server's config linter, a hardware driver, a docstring.
-	ordinaryWords = map[string]bool{
-		"mailer": true, "mailers": true, "driver": true, "drivers": true,
-		"docstring": true, "docstrings": true,
-	}
-)
+// The rule fails closed: the whole tool name is lower-cased, every character
+// that is not a letter or digit is removed, and a marker found anywhere in
+// what is left hides the tool. So gmailapi, onedriveclient, GDOCSReader,
+// computer_use and computer-use are all hidden, as is any ordinary name that
+// happens to contain a marker. There are no word-level exemptions.
+var privateContentMarkers = []string{
+	"mail", "calendar", "gcal", "drive", "docs", "browser", "chrome",
+	"playwright", "computeruse",
+}
+
+// safeToolNames are the only exceptions: exact, whole tool names (compared
+// as written, case included) known to carry no private content though they
+// contain a marker. Anything else that contains a marker is hidden.
+var safeToolNames = map[string]bool{
+	"docstring_check": true, // a linter for code docstrings
+	"list_drivers":    true, // lists hardware drivers
+	"screwdriver":     true, // a build tool
+}
 
 // PrivateContentTool reports whether a tool's response must not be stored.
 func PrivateContentTool(toolName string) bool {
-	words := toolNameParts(toolName)
-	for i, word := range words {
-		if privateWord(word) {
-			return true
-		}
-		if word == "computer" && i+1 < len(words) && words[i+1] == "use" {
-			return true
+	folded := foldToolName(toolName)
+	for _, m := range privateContentMarkers {
+		if strings.Contains(folded, m) {
+			return !safeToolNames[toolName]
 		}
 	}
 	return false
 }
 
-func privateWord(word string) bool {
-	word = strings.TrimRightFunc(word, unicode.IsDigit)
-	if word == "" || ordinaryWords[word] {
-		return false
-	}
-	for _, m := range privateEdgeMarkers {
-		if strings.HasPrefix(word, m) || strings.HasSuffix(word, m) {
-			return true
+// foldToolName lower-cases name and drops every character that is not a
+// letter or digit, so separators and case cannot hide a marker.
+func foldToolName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
 		}
 	}
-	for _, m := range privateInnerMarkers {
-		if strings.Contains(word, m) {
-			return true
-		}
-	}
-	return false
-}
-
-// toolNameParts splits a tool name into lower-case words at every character
-// that is not a letter or digit, and returns each such run both whole and
-// split again at each lower-to-upper case change, so mcp__google_drive__read,
-// claude-in-chrome, sendMail and PlayWright all yield a matching word.
-func toolNameParts(name string) []string {
-	var words []string
-	var run, cur []rune
-	runStart := 0
-	flushCur := func() {
-		if len(cur) > 0 {
-			words = append(words, strings.ToLower(string(cur)))
-			cur = cur[:0]
-		}
-	}
-	flushRun := func() {
-		flushCur()
-		if len(words)-runStart > 1 {
-			words = append(words, strings.ToLower(string(run)))
-		}
-		run = run[:0]
-		runStart = len(words)
-	}
-	prevLower := false
-	for _, r := range name {
-		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			if unicode.IsUpper(r) && prevLower {
-				flushCur()
-			}
-			cur = append(cur, r)
-			run = append(run, r)
-			prevLower = unicode.IsLower(r) || unicode.IsDigit(r)
-		default:
-			flushRun()
-			prevLower = false
-		}
-	}
-	flushRun()
-	return words
+	return b.String()
 }
 
 // knownCodexToolUseFields map to universal Fields; the rest goes into Extra.

@@ -171,14 +171,15 @@ hook; see [Hook time limit](#hook-time-limit) below.
 
 Responses of mail, calendar, drive, docs, browser and computer-use tools are not
 stored (`tool_response_withheld`); the call, its outcome and its input are, and
-an MCP error message from such a tool is replaced by a generic one. The tool
-name is matched word by word (split at `_`, `-`, `.` and case changes, each
-word also taken whole): a word that starts or ends with `mail`, `drive`, `docs`
-or `gcal`, or contains `calendar`, `browser`, `chrome` or `playwright`, marks
-the tool, as does `computer use`. So `google_drive`, `gmail2`, `protonmail`,
-`googlecalendar`, `calendars` and `browserbase_session_create` are withheld,
-while a `list_drivers`, `docstring_check` or `mailer_config_lint` tool keeps
-its response.
+an MCP error message from such a tool is replaced by a generic one. The rule
+fails closed: the tool name is lower-cased, every character that is not a
+letter or digit is removed, and the name is withheld if what is left contains
+`mail`, `calendar`, `gcal`, `drive`, `docs`, `browser`, `chrome`, `playwright`
+or `computeruse` anywhere. So `google_drive`, `gmailapi`, `GDOCSReader`,
+`onedriveclient`, `computer-use` and `browserbase_session_create` are withheld,
+and so is an ordinary name that happens to contain a marker, such as
+`mailer_config_lint`. The only exceptions are a short list of exact, whole tool
+names known to be safe: `docstring_check`, `list_drivers` and `screwdriver`.
 
 ## Hook time limit
 
