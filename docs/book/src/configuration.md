@@ -20,6 +20,8 @@ export DESIRE_PATH_CONFIG=/path/to/custom/config.toml
 | `default_source` | string | Default source tag for recorded desires when `--source` is not specified | `""` (empty) |
 | `known_tools` | string | Comma-separated list of known tool names used by `dp similar` | `""` (empty—uses built-in list) |
 | `default_format` | string | Default output format: `"table"` or `"json"` | `"table"` |
+| `no_store` | JSON array | Extra tool-name globs (or `source:<name>`) whose calls are stored without input, response or error text. See [Stored text and privacy](./privacy.md) | `[]` (built-in list still applies) |
+| `no_store_defaults` | string | `"off"` drops the built-in no-store list (mail, calendar, drive/docs, browser, lifegraph) | `"on"` |
 
 ## Usage Examples
 
