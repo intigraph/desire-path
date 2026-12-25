@@ -40,9 +40,12 @@ task names its item (task_prefixes) and the field paths of a job record
 (job_record). With none of these set, no call is a read.
 
 A row is joined to its job by the job_agent and job_task it was recorded
-with or, for rows recorded before those fields existed, by --jobs: a
-directory of job records (one JSON file per job), which is only read. Rows
-that join to no job are counted on stderr and not exported. dp emits rows;
+with. Only a row recorded without both of them is joined by --jobs: a
+directory of job records (one JSON file per job), which is only read, maps
+the row's session to a job; a job record never overrides recorded
+attribution. A job needs a job id and a seed: a record or a row with an empty
+one is not a job. Rows that join to no job are counted on stderr and not
+exported. dp emits rows;
 the table a consumer loads them into is the consumer's.
 
 The gazetteer is the file 'dp legend-refresh' writes (DP_LEGEND_GAZETTEER);
@@ -142,9 +145,9 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 			return nil
 		}
 		reads++
-		job, ok := jobs[r.InstanceID]
+		job, ok := entityuse.JobFromMetadata(meta, classifier)
 		if !ok {
-			job, ok = entityuse.JobFromMetadata(meta, classifier)
+			job, ok = jobs[r.InstanceID]
 		}
 		if !ok {
 			unjoined++

@@ -69,7 +69,7 @@ var shellReads = []string{
 	`sd show proj-1`,
 	`sd list`,
 	`sd ready`,
-	`sd --json show proj-1 | head`,
+	`sd --json show proj-1`,
 	`sd --db x show proj-1`,
 	`sd --db=x show proj-1`,
 	`sd show proj-1 --json`,
@@ -86,8 +86,15 @@ var shellReads = []string{
 	`curl -s "$Q/search" -d '{"query":"x"}'`,
 	`curl -sd '{}' "$Q/search"`,
 	`curl -XPOST https://q.test/api/v1/ask -d '{}'`,
-	`curl -G https://q.test/import -d q=x`,
-	`git log && curl -s "$Q/search?q=x"`,
+	`curl -X GET "$Q/entity/x"`,
+	`curl -sXGET "$Q/entity/x"`,
+	`curl -I -X HEAD "$Q/entity/x"`,
+	`curl -G "$Q/entity/x"`,
+	`sd show proj-1 && sd list`,
+	`sd show proj-1; cy recall decision`,
+	`sd show proj-1 > out.json`,
+	`Q=https://q.test; curl -s "$Q/entity/x"`,
+	`for i in a b; do sd show $i; done`,
 }
 
 // Shell calls that are not reads: writes in every form the reviews found,
@@ -128,6 +135,48 @@ var shellWrites = []string{
 	`curl -X PATCH "$Q/entity/x"`,
 	`curl -X DELETE "$Q/entity/x"`,
 	`curl -X GET "$Q/import" -d x`,
+	// A body flag on a GET or HEAD, even to a read path.
+	`curl -X GET "$Q/search" -d x`,
+	`curl -X GET "$Q/entity/x" -d x`,
+	`curl -sXGET -dx "$Q/search"`,
+	`curl --request=GET "$Q/search" --data-raw x`,
+	`curl --request GET "$Q/search" --data-binary @f`,
+	`curl --request GET "$Q/search" --data-urlencode q=x`,
+	`curl -X GET "$Q/search" --json '{}'`,
+	`curl -X GET "$Q/search" -F a=b`,
+	`curl -X GET "$Q/search" --form a=b`,
+	`curl -X GET "$Q/search" --form-string a=b`,
+	`curl -X GET "$Q/search" -T f`,
+	`curl -X GET "$Q/search" --upload-file f`,
+	`curl -X HEAD "$Q/search" -d x`,
+	`curl -I "$Q/search" -d x`,
+	`curl -G "$Q/search" -d q=x`,
+	`curl -G -X POST "$Q/search" -d q=x`,
+	`curl -G https://q.test/import -d q=x`,
+	// Any non-read or unknown part beside a real read.
+	`sd --json show proj-1 | head`,
+	`git log && curl -s "$Q/search?q=x"`,
+	`git log && sd show proj-1`,
+	`sd show proj-1; bash script.sh`,
+	`bash script.sh; sd show proj-1`,
+	`sh -c 'echo x'; sd show proj-1`,
+	`eval "$X"; sd show proj-1`,
+	`$SD show proj-1`,
+	// Indirect parts.
+	"cat <<EOF > f.sh\nsd create x\nEOF\nsd show proj-1",
+	"sd show proj-1 <<EOF\nx\nEOF",
+	"sd show proj-1 <<-EOF\n\tx\n\tEOF",
+	`sd show proj-1 <<< x`,
+	`echo $(date); sd show proj-1`,
+	`sd show $(echo proj-1)`,
+	"sd show `echo proj-1`",
+	`x=$(sd list); sd show $x`,
+	`sd show <(sd list)`,
+	`f() { sd show proj-1; }; f`,
+	`export X=1; sd show proj-1`,
+	`[[ -n x ]] && sd show proj-1`,
+	`(( 1 )) && sd show proj-1`,
+	`time sd show proj-1`,
 	`curl -K cfg "$Q/search"`,
 	`curl --config cfg "$Q/search"`,
 	`curl -s "$Q/search" : -X DELETE "$Q/entity/x"`,
@@ -142,7 +191,7 @@ var shellWrites = []string{
 
 func TestShellReadAllowlist(t *testing.T) {
 	c := testAllowlist(t)
-	argv0 := []string{"sd", "cy", "curl", "git", "xargs", "sh"}
+	argv0 := []string{"sd", "cy", "curl", "git", "xargs", "sh", "bash", "eval", "cat", "echo", "head"}
 	check := func(cmd string, want bool) {
 		t.Helper()
 		in, _ := json.Marshal(map[string]string{"command": cmd})

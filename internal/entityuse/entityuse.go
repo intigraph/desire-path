@@ -62,7 +62,7 @@ func LoadJobs(dir string, c *readuse.Classifier) (map[string]Job, error) {
 			continue
 		}
 		job := Job{Seed: first(rec, f.Seed), JobID: first(rec, f.JobID), Attempt: first(rec, f.Attempt)}
-		if job.Seed == "" {
+		if job.Seed == "" || job.JobID == "" {
 			continue
 		}
 		for _, v := range lookup(rec, f.Sessions) {
@@ -126,12 +126,18 @@ func scalar(v any) string {
 
 // JobFromMetadata is the join for rows recorded with job attribution
 // (job_agent, job_task). The seed is the task without its configured prefix.
+// A row without both, or whose task is only a prefix, has no recorded job.
 func JobFromMetadata(meta map[string]json.RawMessage, c *readuse.Classifier) (Job, bool) {
-	agent, task := str(meta["job_agent"]), str(meta["job_task"])
-	if task == "" {
+	agent := strings.TrimSpace(str(meta["job_agent"]))
+	task := strings.TrimSpace(str(meta["job_task"]))
+	if agent == "" || task == "" {
 		return Job{}, false
 	}
-	return Job{Seed: c.Seed(task), JobID: agent}, true
+	seed := strings.TrimSpace(c.Seed(task))
+	if seed == "" {
+		return Job{}, false
+	}
+	return Job{Seed: seed, JobID: agent}, true
 }
 
 func str(raw json.RawMessage) string {

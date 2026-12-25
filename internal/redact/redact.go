@@ -35,8 +35,10 @@ var rules = []rule{
 	// (every name=value pair and attribute up to the end of the line or the
 	// closing quote), not only the first pair.
 	{re: regexp.MustCompile(`(?i)(\b(?:set-)?cookie\s*:\s*)[^\r\n'"\\]+`), keep: 1},
-	// Authorization-style headers and secret-named headers: keep the name.
-	{re: regexp.MustCompile(`(?i)((?:authorization|proxy-authorization|private-token|[a-z0-9-]*-(?:token|key|secret)|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\,;]+`), keep: 1},
+	// Authorization-style headers, a bare Token header and secret-named
+	// headers: keep the name. An Authorization value's scheme (Bearer, Basic,
+	// Token) goes with the secret.
+	{re: regexp.MustCompile(`(?i)((?:authorization|proxy-authorization|private-token|(?:\b|-H)token|[a-z0-9-]*-(?:token|key|secret)|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\,;]+`), keep: 1},
 	// A bare bearer token anywhere in text.
 	{re: regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}`), keep: 1},
 	// -u / --user followed by a user:password value, whatever the program.

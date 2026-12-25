@@ -80,7 +80,9 @@ func TestIsReadUsesSharedClassifier(t *testing.T) {
 		{"mcp__quipu__quipu_knot", nil, false},
 		{"mcp__quipu__quipu_import_promote", nil, false},
 		{"Bash", meta("readprog show proj-x1", "readprog"), true},
-		{"Bash", meta(`git log && curl "$Q/search?q=x"`, "git", "curl"), true},
+		{"Bash", meta(`curl "$Q/search?q=x"`, "curl"), true},
+		{"Bash", meta(`git log && curl "$Q/search?q=x"`, "git", "curl"), false},
+		{"Bash", meta(`curl -X GET "$Q/search" -d x`, "curl"), false},
 		{"Bash", meta(`curl -X POST "$Q/import" -d @f`, "curl"), false},
 		{"Bash", meta("git status", "git"), false},
 		{"Bash", map[string]json.RawMessage{"command_argv0": json.RawMessage(`["readprog"]`)}, false},
@@ -108,10 +110,29 @@ func TestJobFromMetadata(t *testing.T) {
 	if _, ok := JobFromMetadata(map[string]json.RawMessage{"job_agent": json.RawMessage(`"crew"`)}, c); ok {
 		t.Error("a row with no task joined to a job")
 	}
+	// An empty job id, or a task that is only a prefix, is not a job.
+	for _, meta := range []string{
+		`{"job_task":"job-proj-x1"}`,
+		`{"job_agent":"","job_task":"job-proj-x1"}`,
+		`{"job_agent":"  ","job_task":"job-proj-x1"}`,
+		`{"job_agent":"job-0a1b2c","job_task":"job-"}`,
+		`{"job_agent":"job-0a1b2c","job_task":""}`,
+	} {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(meta), &m); err != nil {
+			t.Fatal(err)
+		}
+		if job, ok := JobFromMetadata(m, c); ok {
+			t.Errorf("JobFromMetadata(%s) = %+v, want no job", meta, job)
+		}
+	}
 	// Without prefixes configured, the task is the seed.
-	job, _ = JobFromMetadata(map[string]json.RawMessage{"job_task": json.RawMessage(`"job-proj-x1"`)}, readuse.Default())
-	if job.Seed != "job-proj-x1" {
-		t.Errorf("default seed = %q", job.Seed)
+	job, ok = JobFromMetadata(map[string]json.RawMessage{
+		"job_agent": json.RawMessage(`"job-0a1b2c"`),
+		"job_task":  json.RawMessage(`"job-proj-x1"`),
+	}, readuse.Default())
+	if !ok || job.Seed != "job-proj-x1" {
+		t.Errorf("default seed = %q, %v", job.Seed, ok)
 	}
 }
 
@@ -124,6 +145,8 @@ func TestLoadJobsConfiguredPaths(t *testing.T) {
 	}
 	write("job-1.json", `{"name":"job-1","item":"proj-a1","attempt":2,"usage":{"sessions":[{"id":"s1"},{"id":"s2"}]}}`)
 	write("job-2.json", `{"name":"job-2","usage":{"sessions":[{"id":"s3"}]}}`)
+	write("job-3.json", `{"name":"","item":"proj-a3","usage":{"sessions":[{"id":"s4"}]}}`)
+	write("job-4.json", `{"item":"proj-a4","usage":{"sessions":[{"id":"s5"}]}}`)
 	write("broken.json", `{`)
 	jobs, err := LoadJobs(dir, testUse(t))
 	if err != nil {

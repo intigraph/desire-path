@@ -34,6 +34,10 @@ func TestEntityUseCmdEmitsIdsAndCountsOnly(t *testing.T) {
 	add("3", "new-session", "mcp__quipu__quipu_ask", `{"job_agent":"job-9","job_task":"job-proj-s2","tool_response":"search-api"}`)
 	add("4", "crew-session", "mcp__quipu__quipu_ask", `{"tool_response":"search-api"}`)
 	add("5", "job-session", "mcp__quipu__quipu_knot", `{"tool_response":"search-api"}`)
+	// Recorded attribution wins over the --jobs join for the same session.
+	add("7", "job-session", "mcp__quipu__quipu_ask", `{"job_agent":"job-7","job_task":"job-proj-s7","tool_response":"search-api"}`)
+	// An empty job id is not a job, recorded or in a job record.
+	add("8", "nameless-session", "mcp__quipu__quipu_ask", `{"job_agent":"","job_task":"job-proj-s8","tool_response":"search-api"}`)
 	s.Close()
 
 	jobs := filepath.Join(dir, "jobs")
@@ -41,6 +45,9 @@ func TestEntityUseCmdEmitsIdsAndCountsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(jobs, "job-1.json"), []byte(`{"name":"job-1","item":"proj-s1","attempt":1,"usage":{"sessions":[{"id":"job-session"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobs, "job-2.json"), []byte(`{"name":"","item":"proj-s8","attempt":1,"usage":{"sessions":[{"id":"nameless-session"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	oldCfg := configPath
@@ -88,6 +95,7 @@ sessions = "usage.sessions[].id"
 		"proj-s1\tjob-1\t1\thttp://example.test/ontology/search-api\tService\tread\t1",
 		"proj-s1\tjob-1\t1\titem:proj-q1\titem\tread\t2",
 		"proj-s2\tjob-9\t\thttp://example.test/ontology/search-api\tService\tread\t1",
+		"proj-s7\tjob-7\t\thttp://example.test/ontology/search-api\tService\tread\t1",
 	}, "\n") + "\n"
 	if output != want {
 		t.Errorf("output:\n%s\nwant:\n%s", output, want)
@@ -95,7 +103,7 @@ sessions = "usage.sessions[].id"
 	if strings.Contains(output+stderr.String(), secret) {
 		t.Error("response text reached the output")
 	}
-	if !strings.Contains(stderr.String(), "3 joined to 2 jobs, 1 unjoined") {
+	if !strings.Contains(stderr.String(), "4 joined to 3 jobs, 2 unjoined") {
 		t.Errorf("summary: %s", stderr.String())
 	}
 }
