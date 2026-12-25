@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/scbrown/desire-path/internal/source"
@@ -74,10 +75,67 @@ func readEvidence(fields *source.Fields) *source.Fields {
 		if len(fields.ToolInput) > maxReadInputBytes {
 			f.Extra["tool_input_omitted"], _ = json.Marshal("oversize")
 		} else {
-			f.Extra["tool_input"] = fields.ToolInput
+			f.Extra["tool_input"] = redactInput(fields.ToolInput)
 		}
 	}
 	return &f
+}
+
+// credential matches the places a read's input can carry a secret: an
+// authorization, cookie, token or key header; curl's -u/--user; and secret
+// query or form parameters. Only the value is replaced. A read's target (the
+// item, the query, the URL path) is never in these positions.
+var credential = regexp.MustCompile(`(?i)` +
+	`((?:authorization|proxy-authorization|cookie|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\]+` +
+	`|((?:^|\s)(?:-u|--user)\s*['"]?)[^\s'"\\]+` +
+	`|([?&;\s](?:access_token|token|api_key|apikey|key|secret|password|passwd|pwd)=)[^&\s'"\\]+`)
+
+// redactInput replaces credential values in every string of a kept input.
+// The input is valid JSON (checked by the caller); if it cannot be rewritten
+// it is not kept at all, so a secret is never stored by mistake.
+func redactInput(raw json.RawMessage) json.RawMessage {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return json.RawMessage(`{"tool_input_omitted":"unparsed"}`)
+	}
+	out, err := json.Marshal(redactValue(v))
+	if err != nil {
+		return json.RawMessage(`{"tool_input_omitted":"unparsed"}`)
+	}
+	return out
+}
+
+func redactValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return credential.ReplaceAllString(x, "$1$2$3<redacted>")
+	case []any:
+		for i := range x {
+			x[i] = redactValue(x[i])
+		}
+		return x
+	case map[string]any:
+		for k, item := range x {
+			if secretKey(k) {
+				x[k] = "<redacted>"
+				continue
+			}
+			x[k] = redactValue(item)
+		}
+		return x
+	}
+	return v
+}
+
+// secretKey reports a JSON key whose value is a secret by name.
+func secretKey(k string) bool {
+	k = strings.ToLower(k)
+	for _, s := range []string{"token", "password", "secret", "api_key", "apikey", "authorization", "cookie", "credential"} {
+		if strings.Contains(k, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // boundedEnv reads an attribution variable. These are declared labels, not
