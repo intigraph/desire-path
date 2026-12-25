@@ -39,6 +39,56 @@ This command is useful for bulk imports, integrating with custom AI tools, or pr
 
 Plugins are discovered from the `source/` package. To add a new source, implement the Source interface and register it in the plugin registry.
 
+## Job attribution and Quipu read inputs
+
+Every row records, in `metadata`, `job_agent` and `job_task`: the values of
+the hook process's agent and task environment variables, when they are set.
+The variable names are `agent_env` and `task_env` in the `[entity_use]` table
+of the config file (default `DP_AGENT` and `DP_TASK`). A hook runs as a child
+of the agent, so it inherits them; a value over 200 bytes is dropped.
+
+dp drops tool inputs, with one exception: the input of a Quipu read is kept as
+`tool_input` in `metadata`, beside the stored `tool_response`, so the read's
+target (the item shown, the query asked, the URL fetched) is not lost. What a
+read is comes from the same `[entity_use]` table that `dp entity-use` uses:
+a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
+shell call that positively matches the closed read allowlist. Every other
+call is not a read, including any command dp cannot parse, and its input is
+dropped. Each call in the command that names a read program must be a read:
+
+- a program's call is a read when its leading words, with its flags and their
+  values skipped, match a `read_commands` entry (`"tool show"` matches
+  `tool --db x show y`). Every flag must be listed for the program in `flags`
+  or `value_flags`; an unknown flag, whose value could move the subcommand,
+  makes the call not a read. `tool --db x create` is not a read.
+- curl is a read when `read_commands` holds `"curl"`, every flag in the call is
+  one dp knows (`-K`/`--config`, `-Q` and `--next` are never reads), it uploads
+  nothing (`-T`), and either it sends GET or HEAD with no body, or it sends
+  POST (`-X POST`, or a body from `-d`, `--data*`, `--json` or `-F`) to URLs
+  whose paths all match `read_paths`. Combined short flags are parsed, so
+  `-sX DELETE`, `-sXPOST` and `-sd {}` are seen. With no `read_paths`, no POST
+  is a read.
+- a read program named anywhere else (`xargs tool create`,
+  `sh -c 'tool create'`) makes the command not a read.
+
+With none configured (the default), no input is kept. See
+[dp entity-use](./entity-use.md#configuration).
+
+Before it is stored, credential values in the input are replaced with
+`<redacted>`: `Authorization`, `Cookie`, `PRIVATE-TOKEN` and other token or key
+headers; curl's `-u`/`--user`, `-b`/`--cookie` and `--oauth2-bearer`; secret
+query or form parameters, bare or quoted (`-d 'password=…'`); the password of
+a URL (`https://user:…@host`); JSON members written inside a command string
+(`-d '{"token":"…"}'`) whose key says token, password, secret, authorization,
+cookie, credential or key; and JSON keys of the input whose name says token,
+password, secret, cookie or credential, or ends in `key` (`private_key`,
+`secretKey`). An input over 64 KiB is recorded as
+`tool_input_omitted: "oversize"`.
+
+Inputs are kept only in a local store. With `store_mode = "remote"` every row
+is sent to `dp serve`, so ingest keeps no input at all; job attribution and
+the rest of the row are recorded as before.
+
 ## Codex tool calls
 
 Codex has no `PostToolUseFailure` event: `PostToolUse` fires once for every

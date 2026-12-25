@@ -23,6 +23,7 @@ Commands for exploring recorded desire paths.
 - **inspect** - Show detailed view of a specific desire path
 - **stats** - Show summary statistics
 - **export** - Export raw desire or invocation data
+- **entity-use** - Export which Quipu entities each job read (ids and counts only)
 
 ### Map & Fix
 Commands for resolving tool name mismatches.
@@ -50,6 +51,7 @@ Commands for managing configuration.
 | inspect | Show detailed view of a specific desire path |
 | stats | Show summary statistics |
 | export | Export raw desire or invocation data |
+| entity-use | Export which Quipu entities each job read (ids and counts only) |
 | similar | Find known tools similar to a tool name |
 | alias | Create, update, or delete tool name aliases and correction rules |
 | aliases | List all configured aliases and rules |
