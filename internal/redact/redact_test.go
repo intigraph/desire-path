@@ -22,6 +22,11 @@ func TestTextRedactsCredentialShapes(t *testing.T) {
 	}{
 		{"auth header", `curl -H "Authorization: Bearer fakeTOKENvalue123456"`, "fakeTOKENvalue123456", "Authorization: "},
 		{"bare bearer", "token was bearer abcdefghij0123456789 then", "abcdefghij0123456789", "bearer "},
+		{"token header", `curl -H "Token: fakeTKN012345" x`, "fakeTKN012345", "Token: "},
+		{"token header lower", "token:fakeTKN012345", "fakeTKN012345", "token:"},
+		{"token header scheme", "Token: Token fakeTKN012345", "fakeTKN012345", "Token: "},
+		{"token header glued", "curl -HToken:fakeTKN012345 x", "fakeTKN012345", "-HToken:"},
+		{"auth token scheme", `curl -H 'Authorization: Token fakeTKN012345'`, "fakeTKN012345", "Authorization: "},
 		{"api key header", "X-Api-Key: synthetic-key-000111", "synthetic-key-000111", "X-Api-Key: "},
 		{"curl user", "curl -u alice:notarealpw https://example.test", "notarealpw", "-u "},
 		{"query token", "https://example.test/x?access_token=FAKE0123456789&q=1", "FAKE0123456789", "&q=1"},
@@ -58,6 +63,8 @@ func TestTextLeavesOrdinaryTextAlone(t *testing.T) {
 		"the token count was 1200 and the key was the cache key",
 		"see https://example.test/docs?page=2",
 		"input_tokens: 512",
+		"max_tokens: 4096",
+		"X-Token-Count 3",
 	} {
 		if out, n := Text(in); n != 0 || out != in {
 			t.Errorf("changed ordinary text %q -> %q", in, out)

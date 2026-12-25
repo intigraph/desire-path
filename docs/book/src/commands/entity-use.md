@@ -60,9 +60,13 @@ Two extractors run over each response text:
 
 A row joins to its job through the `job_agent` and `job_task` it was recorded
 with (see [dp ingest](./ingest.md)); the seed is the task with the first
-matching `task_prefixes` entry removed. Rows recorded before those fields
-existed join through `--jobs`, by the session ids in each job record. The job
-records are only read. A row that joins to no job is counted and skipped.
+matching `task_prefixes` entry removed. Only a row recorded without both of
+them joins through `--jobs`, by the session ids in each job record: a job
+record never overrides the attribution a row was recorded with, even when the
+row's session is in a record. A job needs a non-empty job id and seed: a row
+with an empty `job_agent` (or a task that is only a prefix), and a job record
+with an empty job id or seed, are not jobs. The job records are only read. A
+row that joins to no job is counted and skipped.
 
 The database is opened read-only and read in pages of 500 rows, one short query
 each, so a hook writing at the same time is not held up. The command does not

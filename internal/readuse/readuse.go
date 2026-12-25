@@ -157,8 +157,12 @@ func matchAny(patterns []string, name string) bool {
 //
 // A shell call is a read when its parsed programs (command_argv0) include a
 // read program, its command, read from input (the tool_input, with a
-// "command" or "cmd" field), parses, and every call in it that names a read
-// program is a read:
+// "command" or "cmd" field), parses, contains no indirect part, and every
+// call in it is a read call of a read program. Any other call beside a read
+// (git log && tool show x, tool show x | head, bash script.sh, eval, sh -c)
+// makes the whole command not a read, and so does an indirect part: a heredoc
+// or here-string, a command or process substitution, a function, a
+// declaration (export, local), a test or arithmetic command, or time.
 //
 //   - a program's call is a read when its leading words, after its flags and
 //     their values are skipped, match a read_commands entry ("tool show"
@@ -166,13 +170,14 @@ func matchAny(patterns []string, name string) bool {
 //     in flags or value_flags; an unknown flag, whose value could shift the
 //     subcommand, makes the call not a read;
 //   - a curl call is a read when "curl" is a read_commands entry and every
-//     flag in it is known to dp, it uploads nothing, and either it sends GET
-//     or HEAD with no body, or it sends POST (set with -X/--request or
-//     implied by a body: -d, --data*, --json, -F, --form*) to URLs whose
-//     paths all match read_paths. With no read_paths, no POST is a read.
-//     Combined short flags (-sX DELETE, -sXPOST, -sd x) are parsed;
-//   - a read program named anywhere but as a call's first word (xargs tool
-//     create, sh -c 'tool create') makes the call not a read.
+//     flag in it is known to dp, it uploads nothing (-T, --upload-file), and
+//     either it sends GET or HEAD (-X/--request GET or HEAD, -I, -G, or no
+//     method and no body) with no body flag at all, or it sends POST (set
+//     with -X/--request or implied by a body: -d, --data*, --json, -F,
+//     --form*) to URLs whose paths all match read_paths. A body flag on a GET
+//     or HEAD, -G -d included, makes the call not a read. With no read_paths,
+//     no POST is a read. Combined short flags (-sX DELETE, -sXPOST, -sd x)
+//     are parsed.
 func (c *Classifier) IsRead(toolName string, argv0 []string, input json.RawMessage) bool {
 	if c.IsReadTool(toolName) {
 		return true
@@ -189,13 +194,7 @@ func (c *Classifier) IsRead(toolName string, argv0 []string, input json.RawMessa
 		if len(words) == 0 {
 			continue
 		}
-		if !c.isProgram(path.Base(words[0])) {
-			if c.mentionsProgram(words) {
-				return false
-			}
-			continue
-		}
-		if !c.isReadCall(words) {
+		if !c.isProgram(path.Base(words[0])) || !c.isReadCall(words) {
 			return false
 		}
 		read = true
@@ -216,21 +215,6 @@ func (c *Classifier) isProgram(name string) bool {
 	for _, p := range c.programs {
 		if name == p {
 			return true
-		}
-	}
-	return false
-}
-
-// mentionsProgram reports whether any word of a call names a read program,
-// alone or as one token of a quoted command.
-func (c *Classifier) mentionsProgram(words []string) bool {
-	for _, w := range words {
-		for _, tok := range strings.FieldsFunc(w, func(r rune) bool {
-			return r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '|' || r == '&' || r == '(' || r == ')' || r == '`' || r == '\'' || r == '"'
-		}) {
-			if c.isProgram(path.Base(tok)) {
-				return true
-			}
 		}
 	}
 	return false
@@ -412,11 +396,13 @@ func (c *Classifier) curlRead(args []string) bool {
 	if upload || len(urls) == 0 {
 		return false
 	}
-	hasBody := body || (data && !get)
+	hasBody := data || body
 	if method == "" {
 		switch {
 		case head:
 			method = "HEAD"
+		case get:
+			method = "GET"
 		case hasBody:
 			method = "POST"
 		default:
@@ -425,10 +411,13 @@ func (c *Classifier) curlRead(args []string) bool {
 	}
 	switch method {
 	case "GET", "HEAD":
-		if !hasBody {
-			return true
-		}
+		// Any body flag on a GET or HEAD (-X GET -d x, -G -d x, -I -d x)
+		// is not a read.
+		return !hasBody
 	case "POST":
+		if head || get {
+			return false
+		}
 	default:
 		return false
 	}
@@ -462,7 +451,9 @@ func urlPath(u string) string {
 }
 
 // shellCalls parses a shell tool input into the words of each simple
-// command. A word with an expansion keeps the expansion as written ($X).
+// command. A word with an expansion keeps the expansion as written ($X). It
+// returns false when the command does not parse or has an indirect part,
+// whose effect dp cannot see from the words of its calls.
 func shellCalls(input json.RawMessage) ([][]string, bool) {
 	var in struct {
 		Command string `json:"command"`
@@ -483,16 +474,31 @@ func shellCalls(input json.RawMessage) ([][]string, bool) {
 		return nil, false
 	}
 	var calls [][]string
+	indirect := false
 	syntax.Walk(f, func(node syntax.Node) bool {
-		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-			words := make([]string, len(call.Args))
-			for i, w := range call.Args {
-				words[i] = wordText(w)
+		switch x := node.(type) {
+		case *syntax.CallExpr:
+			if len(x.Args) > 0 {
+				words := make([]string, len(x.Args))
+				for i, w := range x.Args {
+					words[i] = wordText(w)
+				}
+				calls = append(calls, words)
 			}
-			calls = append(calls, words)
+		case *syntax.Redirect:
+			if x.Op == syntax.Hdoc || x.Op == syntax.DashHdoc || x.Op == syntax.WordHdoc {
+				indirect = true
+			}
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl, *syntax.DeclClause,
+			*syntax.LetClause, *syntax.CoprocClause, *syntax.TestClause, *syntax.ArithmCmd,
+			*syntax.TimeClause, *syntax.TestDecl:
+			indirect = true
 		}
-		return true
+		return !indirect
 	})
+	if indirect {
+		return nil, false
+	}
 	return calls, true
 }
 

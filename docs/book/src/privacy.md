@@ -63,8 +63,10 @@ how many values were replaced as `redacted_credentials`, never the values.
 
 The pattern set (in `internal/redact`) covers:
 
-- `Authorization`, `Proxy-Authorization`, `PRIVATE-TOKEN`, `*-Token`,
-  `*-Key`, `*-Secret` and `Api-Key` header values, and bare `Bearer` tokens;
+- `Authorization`, `Proxy-Authorization`, `PRIVATE-TOKEN`, `Token`,
+  `*-Token`, `*-Key`, `*-Secret` and `Api-Key` header values, with an
+  `Authorization` value's `Bearer`, `Basic` or `Token` scheme, and bare
+  `Bearer` tokens;
 - `Cookie` and `Set-Cookie` headers: the whole value, every `name=value` pair
   and attribute to the end of the line, not only the first pair;
 - inside a `curl` command (from `curl` to the next unquoted `;`, `|`, `&` or
