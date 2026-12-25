@@ -173,19 +173,28 @@ unknown outcome rather than miss it.
 
 ### Creating and migrating the store
 
-A hook never creates the local store or migrates it to a newer schema: the
-time limit could end the process part way, and a store migration on a large
-database can take longer than the limit on every call. A hook that finds no
-store yet, or a store with an older schema, changes nothing, counts the miss as
-`store_migrating` and lets the call pass; its stderr line says to run
-`dp stats`.
+Hooks never create or migrate the store. `dp init`, `dp migrate` and
+ordinary non-hook commands (`dp list`, `dp export` and the rest) do. After an
+upgrade with a new migration, run `dp migrate` (or any ordinary command) once;
+until then calls are counted as `store_migrating` misses and nothing is
+recorded.
 
-Every ordinary command (`dp init`, `dp stats`, `dp list` and the rest) has no
-time limit and creates or migrates the store when it opens it. A new install
-therefore creates its store in `dp init`, before the hooks are installed. With
-hooks installed some other way, run `dp stats` once after installing; after
-upgrading to a release with a schema change, run it once too, or the hooks
-count `store_migrating` until some ordinary command runs.
+The hooks are every command dp installs on a tool call: `dp ingest`,
+`dp record` (Kiro's default and older Claude Code settings),
+`dp adoption-hook --phase post` (Codex), `dp pave-correct` and
+`dp pave-check`. None of them creates or migrates the store, because the time
+limit could end the process part way and a migration on a large database can
+take longer than the limit on every call. A hook that finds no store yet, or a
+store with an older schema, changes nothing and lets the call pass. A
+recording hook counts the miss as `store_migrating` and its stderr line says to
+run `dp migrate`; a pave hook has no opinion and stays silent.
+
+[`dp migrate`](migrate.md) has no time limit, says from which schema to which
+it went, and exits 0 when the store is already current. A new install creates
+its store in `dp init`, before the hooks are installed. While the store needs
+a migration, [`dp stats`](stats.md) says so, with the number of
+`store_migrating` misses since the store was last written and the remedy
+`run dp migrate`; it does not migrate the store itself.
 
 Each migration runs in one SQLite transaction (`BEGIN IMMEDIATE`, waiting up
 to the 5 s busy timeout for another writer) that also writes its schema

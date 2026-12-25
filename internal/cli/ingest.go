@@ -49,56 +49,63 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			return fmt.Errorf("unknown source: %q", ingestSource)
 		}
 
-		// A tool-call hook: one total time limit for the whole run, and the
-		// call passes whatever happens. A payload piped in by hand (no hook
-		// event name, or a terminal on stdin) keeps ordinary errors. Whether
-		// the run is a hook is decided from the hook's own signal before the
-		// limit starts; without one, the limit starts only once a hook
-		// payload has been read.
-		stderr := cmd.ErrOrStderr()
-		limit := hookTimeLimit()
-		signalled := hookSignalled(ingestSource)
-		return runHook(stderr, ingestSource, limit, signalled, func(h *hookRun) error {
-			if ingestSource != "codex" && isTTY(os.Stdin) {
-				h.notAHook()
-			}
-			inputLimit := int64(1 << 62)
-			if ingestSource == "codex" {
-				inputLimit = codexHookInputLimit
-			}
-			raw, err := readHookInput(os.Stdin, inputLimit)
-			if err != nil {
-				return err
-			}
-			if ingestSource != "codex" && !isHookPayload(raw) {
-				h.notAHook()
-			} else if !signalled {
-				h.armNow()
-			}
-			if ingestSource == "codex" {
-				fitCodexRolloutWait(limit)
-			}
-			inv, err := doIngestHook(h, raw, ingestSource, hookClockStart())
-			if err != nil {
-				return err
-			}
-			if inv == nil {
-				return nil // filtered by allowlist
-			}
-			h.markRecorded()
-			if jsonOutput {
-				enc := json.NewEncoder(os.Stdout)
-				if ingestSource != "codex" {
-					enc.SetIndent("", "  ")
-				}
-				return enc.Encode(inv)
-			}
-			if ingestSource != "codex" {
-				fmt.Fprintf(stderr, "Ingested invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
-			}
-			return nil
-		})
+		return runIngestCommand(cmd.ErrOrStderr(), ingestSource, "Ingested")
 	},
+}
+
+// runIngestCommand reads one tool call from stdin and records it. Run as a
+// tool-call hook it has one total time limit, never creates or migrates the
+// store, and the call passes whatever happens. verb names the record in the
+// line printed for a call piped in by hand.
+func runIngestCommand(stderr io.Writer, ingestSource, verb string) error {
+	// A tool-call hook: one total time limit for the whole run, and the
+	// call passes whatever happens. A payload piped in by hand (no hook
+	// event name, or a terminal on stdin) keeps ordinary errors. Whether
+	// the run is a hook is decided from the hook's own signal before the
+	// limit starts; without one, the limit starts only once a hook
+	// payload has been read.
+	limit := hookTimeLimit()
+	signalled := hookSignalled(ingestSource)
+	return runHook(stderr, ingestSource, limit, signalled, func(h *hookRun) error {
+		if ingestSource != "codex" && isTTY(os.Stdin) {
+			h.notAHook()
+		}
+		inputLimit := int64(1 << 62)
+		if ingestSource == "codex" {
+			inputLimit = codexHookInputLimit
+		}
+		raw, err := readHookInput(os.Stdin, inputLimit)
+		if err != nil {
+			return err
+		}
+		if ingestSource != "codex" && !isHookPayload(raw) {
+			h.notAHook()
+		} else if !signalled {
+			h.armNow()
+		}
+		if ingestSource == "codex" {
+			fitCodexRolloutWait(limit)
+		}
+		inv, err := doIngestHook(h, raw, ingestSource, hookClockStart())
+		if err != nil {
+			return err
+		}
+		if inv == nil {
+			return nil // filtered by allowlist
+		}
+		h.markRecorded()
+		if jsonOutput {
+			enc := json.NewEncoder(os.Stdout)
+			if ingestSource != "codex" {
+				enc.SetIndent("", "  ")
+			}
+			return enc.Encode(inv)
+		}
+		if ingestSource != "codex" {
+			fmt.Fprintf(stderr, "%s invocation: %s (source: %s, tool: %s)\n", verb, inv.ID, inv.Source, inv.ToolName)
+		}
+		return nil
+	})
 }
 
 // doIngest runs the ingest pipeline: read stdin, extract fields via source

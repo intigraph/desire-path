@@ -397,3 +397,31 @@ func printHookMissesText(w io.Writer, st HookMissStats) {
 		}
 	}
 }
+
+// countMigratingMisses counts the store_migrating misses at or after since
+// (every one when since is zero). A missing counter file is zero misses.
+func countMigratingMisses(path string, since time.Time) (int, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	since = since.Truncate(time.Second)
+	n := 0
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		parts := strings.Fields(sc.Text())
+		if len(parts) != 3 || parts[1] != missStoreMigrating {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, parts[0])
+		if err != nil || at.Before(since) {
+			continue
+		}
+		n++
+	}
+	return n, sc.Err()
+}

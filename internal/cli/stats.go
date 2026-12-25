@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"time"
@@ -34,11 +35,46 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 			fmt.Fprintf(os.Stderr, "dp: missed-record counter unreadable: %v\n", missErr)
 		}
 
+		// A store that hooks cannot record to is reported, not migrated
+		// here: dp migrate does that, and says so.
+		var schema *storeSchema
+		if storeMode != "remote" {
+			st, err := store.Status(dbPath)
+			if err != nil {
+				return fmt.Errorf("open store: %w", err)
+			}
+			schema = newStoreSchema(st, hookMissPath())
+			// A store that does not exist yet is created below: that is
+			// quick at any size. An older one is reported, since its
+			// migration can take long on a large store.
+			if schema.NeedsMigration && st.Exists {
+				if jsonOutput && showInvocations {
+					return printInvocationStatsJSON(store.InvocationStatsResult{}, misses, schema)
+				}
+				if jsonOutput {
+					return printStatsJSON(store.Stats{}, misses, schema)
+				}
+				printStoreSchemaText(os.Stdout, schema)
+				printHookMissesText(os.Stdout, misses)
+				return nil
+			}
+		}
+
 		s, err := openStore()
 		if err != nil {
 			return fmt.Errorf("open store: %w", err)
 		}
 		defer s.Close()
+		if schema != nil && schema.NeedsMigration {
+			// Created just now.
+			created := schema
+			if st, err := store.Status(dbPath); err == nil {
+				schema = &storeSchema{SchemaStatus: st, Created: true, MigratingMisses: created.MigratingMisses}
+			}
+			if !jsonOutput && created.MigratingMisses > 0 {
+				fmt.Printf("Store created at %s: hooks record from now on. %d calls were missed as store_migrating before it existed.\n\n", dbPath, created.MigratingMisses)
+			}
+		}
 
 		if showInvocations {
 			ist, err := s.InvocationStats(context.Background())
@@ -46,7 +82,7 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 				return fmt.Errorf("get invocation stats: %w", err)
 			}
 			if jsonOutput {
-				return printInvocationStatsJSON(ist, misses)
+				return printInvocationStatsJSON(ist, misses, schema)
 			}
 			printInvocationStatsText(ist)
 			printHookMissesText(os.Stdout, misses)
@@ -59,7 +95,7 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 		}
 
 		if jsonOutput {
-			return printStatsJSON(st, misses)
+			return printStatsJSON(st, misses, schema)
 		}
 		printStatsText(st)
 		printHookMissesText(os.Stdout, misses)
@@ -72,13 +108,47 @@ func init() {
 	rootCmd.AddCommand(statsCmd)
 }
 
-func printStatsJSON(st store.Stats, misses HookMissStats) error {
+func printStatsJSON(st store.Stats, misses HookMissStats, schema *storeSchema) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(struct {
 		store.Stats
 		HookMisses HookMissStats `json:"hook_misses"`
-	}{st, misses})
+		Store      *storeSchema  `json:"store,omitempty"`
+	}{st, misses, schema})
+}
+
+// storeSchema is the store part of dp stats: whether hooks can record to the
+// local store, and what they missed while they could not.
+type storeSchema struct {
+	store.SchemaStatus
+	NeedsMigration bool `json:"needs_migration"`
+	// Created says this run of dp stats created the store.
+	Created bool `json:"created,omitempty"`
+	// MigratingMisses counts store_migrating misses since the store was last
+	// written (all of them for a store that does not exist yet).
+	MigratingMisses int    `json:"store_migrating_misses"`
+	Remedy          string `json:"remedy,omitempty"`
+}
+
+func newStoreSchema(st store.SchemaStatus, missPath string) *storeSchema {
+	s := &storeSchema{SchemaStatus: st, NeedsMigration: st.NeedsMigration()}
+	if s.NeedsMigration {
+		s.Remedy = "run dp migrate"
+		n, err := countMigratingMisses(missPath, st.LastWrite)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dp: missed-record counter unreadable: %v\n", err)
+		}
+		s.MigratingMisses = n
+	}
+	return s
+}
+
+// printStoreSchemaText prints the line dp stats shows while hooks cannot
+// record because the store is missing or older than this release.
+func printStoreSchemaText(w io.Writer, s *storeSchema) {
+	fmt.Fprintf(w, "Store needs migration (schema %d, this release needs %d): hooks record nothing until it is migrated. %d calls missed as store_migrating since %s. Remedy: run dp migrate.\n",
+		s.Version, s.Current, s.MigratingMisses, s.LastWrite.UTC().Format(time.RFC3339))
 }
 
 func printStatsText(st store.Stats) {
@@ -138,13 +208,14 @@ func printStatsText(st store.Stats) {
 	}
 }
 
-func printInvocationStatsJSON(ist store.InvocationStatsResult, misses HookMissStats) error {
+func printInvocationStatsJSON(ist store.InvocationStatsResult, misses HookMissStats, schema *storeSchema) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(struct {
 		store.InvocationStatsResult
 		HookMisses HookMissStats `json:"hook_misses"`
-	}{ist, misses})
+		Store      *storeSchema  `json:"store,omitempty"`
+	}{ist, misses, schema})
 }
 
 func printInvocationStatsText(ist store.InvocationStatsResult) {

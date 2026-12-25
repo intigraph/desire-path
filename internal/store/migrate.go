@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // ErrNeedsMigration says the store does not exist yet, or has an older schema
@@ -369,4 +370,68 @@ func NewCurrent(dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("%w: schema %d, this release needs %d", ErrNeedsMigration, ver, schemaVersion)
 	}
 	return &SQLiteStore{db: db}, nil
+}
+
+// SchemaStatus is what a local store's file says about its schema, read
+// without creating or migrating anything.
+type SchemaStatus struct {
+	// Exists is false when there is no database file yet.
+	Exists bool `json:"exists"`
+	// Version is the store's schema version; 0 when it does not exist.
+	Version int `json:"schema"`
+	// Current is the schema version this release writes.
+	Current int `json:"current_schema"`
+	// LastWrite is the modification time of the database file. A hook that
+	// misses does not touch the file, so this is about when recording stopped.
+	LastWrite time.Time `json:"last_write,omitzero"`
+}
+
+// NeedsMigration says the store must be created or migrated before a hook
+// can record to it.
+func (st SchemaStatus) NeedsMigration() bool { return !st.Exists || st.Version < st.Current }
+
+// Status reads the schema version of the store at dbPath. It never creates
+// the file, a table or a column.
+func Status(dbPath string) (SchemaStatus, error) {
+	st := SchemaStatus{Current: schemaVersion}
+	path, err := filepath.Abs(dbPath)
+	if err != nil {
+		return st, fmt.Errorf("resolve database: %w", err)
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, fmt.Errorf("open database: %w", err)
+	}
+	st.Exists, st.LastWrite = true, info.ModTime()
+	u := url.URL{Scheme: "file", Path: path}
+	u.RawQuery = url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return st, fmt.Errorf("open database: %w", err)
+	}
+	defer db.Close()
+	if st.Version, err = readVersion(context.Background(), db); err != nil {
+		return st, fmt.Errorf("read schema version: %w", err)
+	}
+	return st, nil
+}
+
+// Migrate creates the store at dbPath or brings it to the current schema,
+// with no time limit, and returns the schema version before and after. A
+// store already current is left as it is.
+func Migrate(dbPath string) (from, to int, err error) {
+	st, err := Status(dbPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	s, err := New(dbPath)
+	if err != nil {
+		return st.Version, st.Version, err
+	}
+	defer s.Close()
+	to, err = readVersion(context.Background(), s.db)
+	return st.Version, to, err
 }

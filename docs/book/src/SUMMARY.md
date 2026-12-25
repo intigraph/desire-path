@@ -29,6 +29,7 @@
 - [dp record](./commands/record.md)
 - [dp ingest](./commands/ingest.md)
 - [dp init](./commands/init.md)
+- [dp migrate](./commands/migrate.md)
 - [dp list](./commands/list.md)
 - [dp paths](./commands/paths.md)
 - [dp inspect](./commands/inspect.md)

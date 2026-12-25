@@ -107,7 +107,7 @@ func openHookStore() (store.Store, error) {
 	}
 	s, err := store.NewCurrent(dbPath)
 	if errors.Is(err, store.ErrNeedsMigration) {
-		return nil, missed(missStoreMigrating, fmt.Errorf("%w; run \"dp stats\" once to create or upgrade it", err))
+		return nil, missed(missStoreMigrating, fmt.Errorf("%w; run \"dp migrate\" once to create or upgrade it", err))
 	}
 	if err != nil {
 		return nil, missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))

@@ -115,9 +115,23 @@ counter file `hook-misses.log` next to the database, not from the store, so a
 miss is counted even when the store was its cause. See
 [Hook time limit](ingest.md#hook-time-limit).
 
-`dp stats` is also an ordinary command: it creates a store that does not
-exist yet and migrates an older one, which a hook never does (its misses are
-counted as `store_migrating`). See
+### A store that needs migration
+
+Hooks never create or migrate the store, so after an upgrade with a new
+migration they record nothing until the store is migrated. While the store has
+an older schema, `dp stats` does not migrate it (that can take long on a large
+store) and prints, before the missed records:
+
+```text
+Store needs migration (schema 7, this release needs 8): hooks record nothing until it is migrated. 12 calls missed as store_migrating since 2026-12-25T04:56:00Z. Remedy: run dp migrate.
+```
+
+The count is the `store_migrating` misses since the database file was last
+written. With `--json` the same state is under `store` (`exists`, `schema`,
+`current_schema`, `last_write`, `needs_migration`, `store_migrating_misses`,
+`remedy`). A store that does not exist yet is created by `dp stats`, which
+then says how many calls were missed before it existed. See
+[`dp migrate`](migrate.md) and
 [Creating and migrating the store](ingest.md#creating-and-migrating-the-store).
 
 Run stats periodically to track the health of your AI coding tool integrations.
