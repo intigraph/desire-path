@@ -22,7 +22,7 @@ func testUse(t *testing.T) *readuse.Classifier {
 		ItemPattern:  `proj-[a-z0-9]{2,6}(?:\.[0-9]+)*`,
 		ReadTools:    []string{"mcp__*quipu*"},
 		WriteTools:   []string{"*knot*", "*import*"},
-		ReadPrograms: []string{"readprog", "curl"},
+		ReadCommands: []string{"readprog show", "curl"},
 		JobRecord:    config.JobRecordFields{JobID: "name", Seed: "item", Attempt: "attempt", Sessions: "usage.sessions[].id"},
 	})
 	if err != nil {

@@ -30,13 +30,12 @@ func metadataOf(t *testing.T, s store.Store, tool string) map[string]json.RawMes
 func useTestReads(t *testing.T) {
 	t.Helper()
 	c, err := readuse.New(&config.EntityUse{
-		AgentEnv:      "JOB_AGENT",
-		TaskEnv:       "JOB_TASK",
-		ReadTools:     []string{"mcp__*quipu*"},
-		WriteTools:    []string{"*import*", "*episode*", "*share*", "*knot*"},
-		ReadPrograms:  []string{"readprog", "curl"},
-		WriteCommands: []string{"readprog create", "readprog comment", "otherprog record"},
-		ReadPaths:     []string{"/search"},
+		AgentEnv:     "JOB_AGENT",
+		TaskEnv:      "JOB_TASK",
+		ReadTools:    []string{"mcp__*quipu*"},
+		WriteTools:   []string{"*import*", "*episode*", "*share*", "*knot*"},
+		ReadCommands: []string{"readprog show", "curl"},
+		ReadPaths:    []string{"/search"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +115,7 @@ func TestReadEvidenceKeepsQuipuAndReadCommandInputs(t *testing.T) {
 		{"quipu mcp", `{"tool_name":"mcp__quipu__quipu_search","session_id":"s","tool_input":{"query":"desire path"},"tool_response":[{"type":"text","text":"r"}]}`, "mcp__quipu__quipu_search", true},
 		{"homelab quipu mcp", `{"tool_name":"mcp__homelab__quipu_ask","session_id":"s","tool_input":{"name":"q"},"tool_response":"r"}`, "mcp__homelab__quipu_ask", true},
 		{"read program", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog show proj-x1"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", true},
-		{"read program in pipe", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog proj-x1 | head"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", true},
+		{"read program in pipe", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog show proj-x1 | head"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", true},
 		{"quipu import is a write", `{"tool_name":"mcp__quipu__quipu_import","session_id":"s","tool_input":{"turtle":"<a> <b> <c> ."},"tool_response":"ok"}`, "mcp__quipu__quipu_import", false},
 		{"quipu episode is a write", `{"tool_name":"mcp__homelab__quipu_episode","session_id":"s","tool_input":{"name":"e"},"tool_response":"ok"}`, "mcp__homelab__quipu_episode", false},
 		{"quipu share is a write", `{"tool_name":"mcp__quipu__quipu_share","session_id":"s","tool_input":{"x":1},"tool_response":"ok"}`, "mcp__quipu__quipu_share", false},
@@ -124,6 +123,8 @@ func TestReadEvidenceKeepsQuipuAndReadCommandInputs(t *testing.T) {
 		{"read then write in one call", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"readprog show proj-x1 && readprog comment proj-x1 done"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
 		{"curl post to a write path", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -X POST \"$QUIPU_SERVER/import\" -d @f.ttl"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
 		{"curl post to a read path", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -s \"$QUIPU_SERVER/search\" -d '{\"query\":\"dp\"}'"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", true},
+		{"curl combined short delete", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -sX DELETE \"$QUIPU_SERVER/entity/x\""},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
+		{"curl combined short body to a write path", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"curl -sd {} \"$QUIPU_SERVER/import\""},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
 		{"git is not a read", `{"tool_name":"Bash","session_id":"s","tool_input":{"command":"git status"},"tool_response":{"stdout":"r","stderr":""}}`, "Bash", false},
 		{"other mcp", `{"tool_name":"mcp__forgejo__get_me","session_id":"s","tool_input":{"x":1},"tool_response":"r"}`, "mcp__forgejo__get_me", false},
 	}

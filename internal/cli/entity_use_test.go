@@ -60,8 +60,7 @@ task_prefixes = ["job-"]
 item_pattern = 'proj-[a-z0-9]{2,6}(?:\.[0-9]+)*'
 read_tools = ["mcp__*quipu*"]
 write_tools = ["*knot*"]
-read_programs = ["readprog"]
-write_commands = ["readprog create"]
+read_commands = ["readprog show"]
 
 [entity_use.job_record]
 job_id = "name"
