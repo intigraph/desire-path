@@ -1,61 +1,43 @@
 package cli
 
 import (
-	"errors"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"time"
 )
 
-// defaultCodexHookBudget bounds a Codex hook's whole run inside dp. A Codex
-// host may set no hook timeout at all, and a store held by another writer
-// waits up to its busy timeout on every statement; neither may hold a turn.
-const defaultCodexHookBudget = 3 * time.Second
-
-// codexHookBudget is DP_CODEX_HOOK_BUDGET (a Go duration) or the default.
-func codexHookBudget() time.Duration {
-	if v := os.Getenv("DP_CODEX_HOOK_BUDGET"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
+// recordCodexToolUse records one Codex PostToolUse payload. It runs inside
+// the hook's total time limit (see runHook) and marks the run recorded once
+// the row is written. Errors carry the miss reason they are counted under.
+func recordCodexToolUse(h *hookRun, raw []byte) error {
+	inv, err := doIngestRaw(raw, "codex")
+	if err == nil && inv != nil {
+		h.markRecorded()
 	}
-	return defaultCodexHookBudget
+	return err
 }
 
-var errBudget = errors.New("time limit reached; the call is not recorded")
-
-// failOpen runs fn within budget and always returns nil: an error, a panic or
-// the time limit is reported on stderr and the hook exits 0, so the harness
-// carries on with its turn. Nothing is written to stdout, which a harness may
-// read as a hook decision. When the budget expires fn is abandoned; the
-// process exits soon after, and SQLite rolls back any write it left open.
-func failOpen(stderr io.Writer, budget time.Duration, fn func() error) error {
-	done := make(chan error, 1)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				done <- fmt.Errorf("panic: %v", r)
-			}
-		}()
-		done <- fn()
-	}()
-	var err error
-	select {
-	case err = <-done:
-	case <-time.After(budget):
-		err = errBudget
+// isHookPayload reports whether raw is a harness hook payload: a JSON object
+// that names its hook event. Claude Code and Codex both send one.
+func isHookPayload(raw []byte) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return false
 	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	_, ok := m["hook_event_name"]
+	return ok
+}
+
+// readHookInput reads a hook's stdin up to limit bytes.
+func readHookInput(r io.Reader, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, limit))
 	if err != nil {
-		fmt.Fprintf(stderr, "dp: codex hook not recorded (the turn continues): %v\n", err)
+		return raw, missed(missInputUnreadable, fmt.Errorf("reading stdin: %w", err))
 	}
-	return nil
-}
-
-// recordCodexToolUse records one Codex PostToolUse payload, failing open.
-func recordCodexToolUse(stderr io.Writer, raw []byte) {
-	_ = failOpen(stderr, codexHookBudget(), func() error {
-		_, err := doIngestRaw(raw, "codex")
-		return err
-	})
+	return raw, nil
 }

@@ -45,36 +45,49 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			return fmt.Errorf("--source flag is required (available: %s)", strings.Join(names, ", "))
 		}
 
-		if ingestSource == "codex" {
-			// A Codex hook: dp must never be the reason a turn stops.
-			return failOpen(cmd.ErrOrStderr(), codexHookBudget(), func() error {
-				raw, err := io.ReadAll(os.Stdin)
-				if err != nil {
-					return fmt.Errorf("reading stdin: %w", err)
-				}
-				inv, err := doIngestRaw(raw, ingestSource)
-				if err == nil && inv != nil && jsonOutput {
-					return json.NewEncoder(os.Stdout).Encode(inv)
-				}
+		if source.Get(ingestSource) == nil {
+			return fmt.Errorf("unknown source: %q", ingestSource)
+		}
+
+		// A tool-call hook: one total time limit for the whole run, and the
+		// call passes whatever happens. A payload piped in by hand (no hook
+		// event name, or a terminal on stdin) keeps ordinary errors.
+		stderr := cmd.ErrOrStderr()
+		return runHook(stderr, ingestSource, hookTimeLimit(), func(h *hookRun) error {
+			if ingestSource != "codex" && isTTY(os.Stdin) {
+				h.notAHook()
+			}
+			limit := int64(1 << 62)
+			if ingestSource == "codex" {
+				limit = codexHookInputLimit
+			}
+			raw, err := readHookInput(os.Stdin, limit)
+			if err != nil {
 				return err
-			})
-		}
-
-		inv, err := doIngest(ingestSource)
-		if err != nil {
-			return err
-		}
-		if inv == nil {
-			return nil // filtered by allowlist
-		}
-
-		if jsonOutput {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(inv)
-		}
-		fmt.Fprintf(os.Stderr, "Ingested invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
-		return nil
+			}
+			if ingestSource != "codex" && !isHookPayload(raw) {
+				h.notAHook()
+			}
+			inv, err := doIngestRawSince(raw, ingestSource, hookClockStart())
+			if err != nil {
+				return err
+			}
+			if inv == nil {
+				return nil // filtered by allowlist
+			}
+			h.markRecorded()
+			if jsonOutput {
+				enc := json.NewEncoder(os.Stdout)
+				if ingestSource != "codex" {
+					enc.SetIndent("", "  ")
+				}
+				return enc.Encode(inv)
+			}
+			if ingestSource != "codex" {
+				fmt.Fprintf(stderr, "Ingested invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
+			}
+			return nil
+		})
 	},
 }
 
@@ -102,7 +115,7 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 	}
 	fields, err := src.Extract(raw)
 	if err != nil {
-		return nil, fmt.Errorf("extracting fields: %w", err)
+		return nil, missed(missPayloadInvalid, fmt.Errorf("extracting fields: %w", err))
 	}
 
 	// Check track_tools allowlist: if non-empty and tool not listed, skip silently.
@@ -122,7 +135,7 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 
 	s, err := openStore()
 	if err != nil {
-		return nil, fmt.Errorf("open store: %w", err)
+		return nil, missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))
 	}
 	defer s.Close()
 

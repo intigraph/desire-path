@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 )
@@ -28,6 +29,7 @@ type Config struct {
 	RemoteURL           string   `toml:"remote_url,omitempty" json:"remote_url,omitempty"`
 	TurnLengthThreshold int      `toml:"turn_length_threshold,omitempty" json:"turn_length_threshold,omitempty"`
 	AutoCorrect         bool     `toml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
+	HookTimeLimit       string   `toml:"hook_time_limit,omitempty" json:"hook_time_limit,omitempty"`
 }
 
 // EffectiveTurnLengthThreshold returns the configured threshold, or the default.
@@ -49,11 +51,12 @@ var validKeys = map[string]bool{
 	"store_mode":            true,
 	"remote_url":            true,
 	"turn_length_threshold": true,
+	"hook_time_limit":       true,
 }
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "known_tools", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -197,6 +200,8 @@ func (c *Config) Get(key string) (string, error) {
 		return c.StoreMode, nil
 	case "remote_url":
 		return c.RemoteURL, nil
+	case "hook_time_limit":
+		return c.HookTimeLimit, nil
 	case "turn_length_threshold":
 		if c.TurnLengthThreshold == 0 {
 			return "", nil
@@ -259,6 +264,14 @@ func (c *Config) Set(key, value string) error {
 		c.StoreMode = value
 	case "remote_url":
 		c.RemoteURL = value
+	case "hook_time_limit":
+		if value != "" {
+			d, err := time.ParseDuration(value)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("hook_time_limit must be a positive duration such as 1s or 750ms, got %q", value)
+			}
+		}
+		c.HookTimeLimit = value
 	case "turn_length_threshold":
 		if value == "" {
 			c.TurnLengthThreshold = 0

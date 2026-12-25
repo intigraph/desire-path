@@ -106,7 +106,7 @@ func TestCodexHookFailsOpenWhenTheStoreIsUnavailable(t *testing.T) {
 // on every statement. dp's own time limit ends the hook first.
 func TestCodexHookFailsOpenWithinItsTimeLimitOnALockedStore(t *testing.T) {
 	payload := codexHookEnv(t)
-	t.Setenv("DP_CODEX_HOOK_BUDGET", "300ms")
+	t.Setenv("DP_HOOK_TIME_LIMIT", "300ms")
 	s, err := store.New(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -132,8 +132,12 @@ func TestCodexHookFailsOpenWithinItsTimeLimitOnALockedStore(t *testing.T) {
 	if err != nil || out != "" {
 		t.Fatalf("err=%v stdout=%q", err, out)
 	}
-	if took := time.Since(started); took > 2*time.Second {
+	if took := time.Since(started); took > 300*time.Millisecond+hookTestMargin {
 		t.Fatalf("hook held the turn for %v on a locked store", took)
+	}
+	st, err := readHookMisses(hookMissPath(), time.Now())
+	if err != nil || st.Total != 1 || st.ByReason[missTimeout]+st.ByReason[missStoreBusy] != 1 {
+		t.Fatalf("misses = %+v err=%v", st, err)
 	}
 }
 
@@ -146,21 +150,29 @@ func TestIngestCodexFailsOpenOnMalformedInput(t *testing.T) {
 	}
 }
 
-func TestFailOpenRecoversPanicsAndErrors(t *testing.T) {
+func TestRunHookRecoversPanicsAndErrors(t *testing.T) {
+	codexHookEnv(t)
 	var stderr bytes.Buffer
-	if err := failOpen(&stderr, time.Second, func() error { panic("boom") }); err != nil {
+	if err := runHook(&stderr, "codex", time.Second, func(*hookRun) error { panic("boom") }); err != nil {
 		t.Fatal(err)
 	}
-	if err := failOpen(&stderr, time.Second, func() error { return errors.New("store refused") }); err != nil {
+	if err := runHook(&stderr, "codex", time.Second, func(*hookRun) error { return errors.New("store refused") }); err != nil {
 		t.Fatal(err)
 	}
-	if err := failOpen(&stderr, 20*time.Millisecond, func() error { time.Sleep(time.Second); return nil }); err != nil {
+	if err := runHook(&stderr, "codex", 20*time.Millisecond, func(*hookRun) error { time.Sleep(time.Second); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"boom", "store refused", "time limit"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr lacks %q: %s", want, stderr.String())
 		}
+	}
+	st, err := readHookMisses(hookMissPath(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Total != 3 || st.ByReason[missPanic] != 1 || st.ByReason[missOther] != 1 || st.ByReason[missTimeout] != 1 {
+		t.Fatalf("misses = %+v", st)
 	}
 }
 

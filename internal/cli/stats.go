@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/spf13/cobra"
@@ -26,6 +27,13 @@ invocations, unique tools, top sources, top tools, and time windows.`,
   dp stats --invocations
   dp stats --invocations --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Missed hook records live in a local counter file, not the store,
+		// so they are read first and shown even when the store is not.
+		misses, missErr := readHookMisses(hookMissPath(), time.Now())
+		if missErr != nil {
+			fmt.Fprintf(os.Stderr, "dp: missed-record counter unreadable: %v\n", missErr)
+		}
+
 		s, err := openStore()
 		if err != nil {
 			return fmt.Errorf("open store: %w", err)
@@ -38,9 +46,10 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 				return fmt.Errorf("get invocation stats: %w", err)
 			}
 			if jsonOutput {
-				return printInvocationStatsJSON(ist)
+				return printInvocationStatsJSON(ist, misses)
 			}
 			printInvocationStatsText(ist)
+			printHookMissesText(os.Stdout, misses)
 			return nil
 		}
 
@@ -50,9 +59,10 @@ invocations, unique tools, top sources, top tools, and time windows.`,
 		}
 
 		if jsonOutput {
-			return printStatsJSON(st)
+			return printStatsJSON(st, misses)
 		}
 		printStatsText(st)
+		printHookMissesText(os.Stdout, misses)
 		return nil
 	},
 }
@@ -62,10 +72,13 @@ func init() {
 	rootCmd.AddCommand(statsCmd)
 }
 
-func printStatsJSON(st store.Stats) error {
+func printStatsJSON(st store.Stats, misses HookMissStats) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(st)
+	return enc.Encode(struct {
+		store.Stats
+		HookMisses HookMissStats `json:"hook_misses"`
+	}{st, misses})
 }
 
 func printStatsText(st store.Stats) {
@@ -125,10 +138,13 @@ func printStatsText(st store.Stats) {
 	}
 }
 
-func printInvocationStatsJSON(ist store.InvocationStatsResult) error {
+func printInvocationStatsJSON(ist store.InvocationStatsResult, misses HookMissStats) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(ist)
+	return enc.Encode(struct {
+		store.InvocationStatsResult
+		HookMisses HookMissStats `json:"hook_misses"`
+	}{ist, misses})
 }
 
 func printInvocationStatsText(ist store.InvocationStatsResult) {

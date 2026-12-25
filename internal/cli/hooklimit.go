@@ -1,0 +1,307 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/scbrown/desire-path/internal/config"
+)
+
+// defaultHookTimeLimit is the one total time a tool-call hook may take, from
+// the start of the dp process to its exit: reading stdin, extracting fields,
+// opening the store, writing the record and any network round trip together.
+// When it runs out the tool call goes on and the miss is counted. A missed
+// record is better than a waiting agent.
+const defaultHookTimeLimit = time.Second
+
+// hookMissCountTimeLimit bounds the write of one miss line. Counting a miss
+// must never be what holds the call, so a counter that cannot be written in
+// this time is dropped and only reported on stderr.
+const hookMissCountTimeLimit = 50 * time.Millisecond
+
+// hookMissFile is the cheap local counter: one appended line per miss, next
+// to the local database. It is written without the store, so a miss is
+// counted even when the store is busy, unavailable or remote.
+const hookMissFile = "hook-misses.log"
+
+// processStarted is when this dp process began. The time limit is measured
+// from here, so the time spent before a command runs counts too.
+var processStarted = time.Now()
+
+// hookClockStart is where a hook's time limit starts counting. Tests that run
+// many hooks inside one long-lived process start it at each hook instead.
+var hookClockStart = func() time.Time { return processStarted }
+
+// Miss reasons. The set is closed: every miss is counted under one of these.
+const (
+	missTimeout           = "timeout"
+	missStoreBusy         = "store_busy"
+	missStoreUnavailable  = "store_unavailable"
+	missRemoteUnreachable = "remote_unreachable"
+	missInputUnreadable   = "input_unreadable"
+	missPayloadInvalid    = "payload_invalid"
+	missPanic             = "panic"
+	missOther             = "other"
+)
+
+// hookMissReasons lists the reasons in the order dp stats prints them.
+var hookMissReasons = []string{
+	missTimeout, missStoreBusy, missStoreUnavailable, missRemoteUnreachable,
+	missInputUnreadable, missPayloadInvalid, missPanic, missOther,
+}
+
+// hookTimeLimit is DP_HOOK_TIME_LIMIT, else the hook_time_limit config key,
+// else one second. Both take a Go duration such as 1s or 750ms. The older
+// DP_CODEX_HOOK_BUDGET is still read, but it can only lower the limit, never
+// raise it past the total.
+func hookTimeLimit() time.Duration {
+	limit := defaultHookTimeLimit
+	if d, ok := parseHookDuration(os.Getenv("DP_HOOK_TIME_LIMIT")); ok {
+		limit = d
+	} else if cfg, err := config.LoadFrom(configPath); err == nil {
+		if d, ok := parseHookDuration(cfg.HookTimeLimit); ok {
+			limit = d
+		}
+	}
+	if d, ok := parseHookDuration(os.Getenv("DP_CODEX_HOOK_BUDGET")); ok && d < limit {
+		limit = d
+	}
+	return limit
+}
+
+func parseHookDuration(v string) (time.Duration, bool) {
+	if v == "" {
+		return 0, false
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, false
+	}
+	return d, true
+}
+
+// hookErr tags an error with the miss reason it is counted under.
+type hookErr struct {
+	reason string
+	err    error
+}
+
+func (e *hookErr) Error() string { return e.err.Error() }
+func (e *hookErr) Unwrap() error { return e.err }
+
+// missed wraps err so it is counted under reason; nil stays nil.
+func missed(reason string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &hookErr{reason: reason, err: err}
+}
+
+// hookRun is the state one hook invocation shares with its time limit.
+type hookRun struct {
+	passThrough atomic.Bool
+	recorded    atomic.Bool
+}
+
+// notAHook marks this run as an ordinary command, not a harness hook (for
+// example a payload piped into dp ingest by hand). Its result is then
+// returned as it is, with no time limit and no miss count.
+func (h *hookRun) notAHook() { h.passThrough.Store(true) }
+
+// markRecorded says the record is written. A time limit that runs out after
+// this point (for example on a metrics push) is not a missed record.
+func (h *hookRun) markRecorded() { h.recorded.Store(true) }
+
+// runHook runs one tool-call hook under the total time limit. The call always
+// passes: an error, a panic or the time limit is reported on stderr, counted
+// as a missed record, and the hook exits 0. Nothing is written to stdout,
+// which a harness may read as a hook decision. When the limit runs out fn is
+// abandoned; the process exits soon after, and SQLite rolls back any write
+// it left open.
+func runHook(stderr io.Writer, sourceName string, limit time.Duration, fn func(*hookRun) error) error {
+	h := &hookRun{}
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- missed(missPanic, fmt.Errorf("panic: %v", r))
+			}
+		}()
+		done <- fn(h)
+	}()
+
+	timer := time.NewTimer(time.Until(hookClockStart().Add(limit)))
+	defer timer.Stop()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-timer.C:
+		if h.passThrough.Load() {
+			return <-done
+		}
+		if h.recorded.Load() {
+			fmt.Fprintf(stderr, "dp: hook time limit (%v) reached after the call was recorded\n", limit)
+			return nil
+		}
+		countHookMiss(stderr, sourceName, missTimeout)
+		fmt.Fprintf(stderr, "dp: call not recorded (the call goes on): time limit of %v reached\n", limit)
+		return nil
+	}
+	if h.passThrough.Load() || err == nil {
+		return err
+	}
+	countHookMiss(stderr, sourceName, classifyHookErr(err))
+	fmt.Fprintf(stderr, "dp: call not recorded (the call goes on): %v\n", err)
+	return nil
+}
+
+// classifyHookErr maps an error to one of the closed set of miss reasons.
+func classifyHookErr(err error) string {
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "database is locked") || strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "database table is locked") {
+		return missStoreBusy
+	}
+	var he *hookErr
+	if errors.As(err, &he) {
+		return he.reason
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return missTimeout
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) || storeMode == "remote" && strings.Contains(msg, "remote") {
+		return missRemoteUnreachable
+	}
+	return missOther
+}
+
+// hookMissPath is the counter file next to the local database.
+func hookMissPath() string {
+	return filepath.Join(filepath.Dir(dbPath), hookMissFile)
+}
+
+// countHookMiss appends one line to the counter file, within its own small
+// time limit. A counter that cannot be written is reported, never waited on.
+func countHookMiss(stderr io.Writer, sourceName, reason string) {
+	line := fmt.Sprintf("%s %s %s\n", time.Now().UTC().Format(time.RFC3339), reason, sanitizeMissSource(sourceName))
+	path := hookMissPath()
+	done := make(chan error, 1)
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			done <- err
+			return
+		}
+		// One short write with O_APPEND: concurrent hooks do not interleave.
+		_, err = f.WriteString(line)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			fmt.Fprintf(stderr, "dp: missed record not counted: %v\n", err)
+		}
+	case <-time.After(hookMissCountTimeLimit):
+		fmt.Fprintln(stderr, "dp: missed record not counted: counter file too slow")
+	}
+}
+
+// sanitizeMissSource keeps a source label to a short, space-free token.
+func sanitizeMissSource(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() >= 32 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "unknown"
+	}
+	return b.String()
+}
+
+// HookMissStats is what dp stats reports about records hooks did not write.
+type HookMissStats struct {
+	Total    int            `json:"total"`
+	Last24h  int            `json:"last_24h"`
+	ByReason map[string]int `json:"by_reason"`
+	BySource map[string]int `json:"by_source"`
+}
+
+// readHookMisses totals the counter file. A missing file is zero misses.
+func readHookMisses(path string, now time.Time) (HookMissStats, error) {
+	st := HookMissStats{ByReason: map[string]int{}, BySource: map[string]int{}}
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	defer f.Close()
+	known := map[string]bool{}
+	for _, r := range hookMissReasons {
+		known[r] = true
+	}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		parts := strings.Fields(sc.Text())
+		if len(parts) != 3 {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, parts[0])
+		if err != nil {
+			continue
+		}
+		reason := parts[1]
+		if !known[reason] {
+			reason = missOther
+		}
+		st.Total++
+		st.ByReason[reason]++
+		st.BySource[parts[2]]++
+		if now.Sub(at) <= 24*time.Hour {
+			st.Last24h++
+		}
+	}
+	return st, sc.Err()
+}
+
+// printHookMissesText prints the missed-records section of dp stats.
+func printHookMissesText(w io.Writer, st HookMissStats) {
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "Missed records:     %d (last 24h: %d)\n", st.Total, st.Last24h)
+	for _, r := range hookMissReasons {
+		if n := st.ByReason[r]; n > 0 {
+			fmt.Fprintf(w, "  %-20s %d\n", r, n)
+		}
+	}
+	if len(st.BySource) > 1 {
+		var names []string
+		for k := range st.BySource {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			fmt.Fprintf(w, "  source %-13s %d\n", k, st.BySource[k])
+		}
+	}
+}
