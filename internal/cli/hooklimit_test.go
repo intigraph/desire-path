@@ -387,3 +387,52 @@ func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 		t.Fatalf("a late finish after the record was counted: %+v", st)
 	}
 }
+
+// Credential redaction runs inside the hook, so a slow redaction pass counts
+// against the one total limit: the call passes within the limit, nothing is
+// written to stdout, no row is stored, and the miss is counted as a timeout.
+func TestHookLimitCoversASlowRedaction(t *testing.T) {
+	codexHookEnv(t)
+	t.Setenv("CLAUDE_PROJECT_DIR", "/work")
+	t.Setenv("DP_HOOK_TIME_LIMIT", "200ms")
+	// The stalled pass never returns, as in a hook process that exits at its
+	// limit: the abandoned run must not write into the test's directory
+	// while it is being removed.
+	entered := make(chan struct{}, 1)
+	restore := ingest.SetRedactionStall(func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {}
+	})
+	defer restore()
+
+	started := time.Now()
+	out, err := runIngestHook(t, "claude-code", claudeHookPayload)
+	took := time.Since(started)
+	if err != nil || out != "" {
+		t.Fatalf("hook must exit 0 with no stdout: err=%v stdout=%q", err, out)
+	}
+	select {
+	case <-entered:
+	default:
+		t.Fatal("the hook never reached the redaction pass")
+	}
+	if took > 200*time.Millisecond+hookTestMargin {
+		t.Fatalf("a slow redaction held the call for %v", took)
+	}
+	st := hookMisses(t)
+	if st.Total != 1 || st.ByReason[missTimeout] != 1 || st.BySource["claude-code"] != 1 {
+		t.Fatalf("misses = %+v", st)
+	}
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("a call cut off before redaction finished was stored: rows=%+v err=%v", rows, err)
+	}
+}

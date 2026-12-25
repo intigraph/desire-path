@@ -131,8 +131,10 @@ an MCP error message from such a tool is replaced by a generic one.
 
 The per-call hook (`dp ingest` for Claude Code, `dp adoption-hook --phase post`
 for Codex) has one total time limit for the whole run, measured from the start
-of the dp process: reading stdin, extracting fields, opening the store, writing
-the record and any network round trip together. The default is one second.
+of the dp process: reading stdin, extracting fields, applying the no-store rule
+and credential redaction ([Stored text and privacy](../privacy.md)), opening
+the store, writing the record and any network round trip together. The default
+is one second.
 A missed record is better than a waiting agent.
 
 When the limit runs out, or the record cannot be written (a busy or unavailable
