@@ -129,22 +129,6 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 	return doIngestHook(nil, raw, sourceName, started)
 }
 
-// invocationWatch tells a hook run when the invocation row is written, so a
-// time limit that runs out before the rest of the record is counted as
-// partial.
-type invocationWatch struct {
-	store.Store
-	h *hookRun
-}
-
-func (w invocationWatch) RecordInvocation(ctx context.Context, inv model.Invocation) error {
-	err := w.Store.RecordInvocation(ctx, inv)
-	if err == nil {
-		w.h.markInvocationStored()
-	}
-	return err
-}
-
 // doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
 // marks the run recorded as soon as the record is in the store, before the
 // metrics push.
@@ -188,11 +172,13 @@ func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) 
 	}
 	defer s.Close()
 
-	var target store.Store = s
+	// The store is handed over as it is, never wrapped: ingest asks it whether
+	// it is remote and whether it can fill in turns later.
+	ctx := context.Background()
 	if h != nil {
-		target = invocationWatch{Store: s, h: h}
+		ctx = ingest.OnInvocationStored(ctx, h.markInvocationStored)
 	}
-	inv, err := ingest.IngestFields(context.Background(), target, fields, sourceName)
+	inv, err := ingest.IngestFields(ctx, s, fields, sourceName)
 	if err != nil {
 		reportMetrics(s, sourceName, started, 1)
 		return nil, err

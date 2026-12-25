@@ -87,6 +87,9 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	if err := s.RecordInvocation(ctx, inv); err != nil {
 		return model.Invocation{}, fmt.Errorf("storing invocation: %w", err)
 	}
+	if fn, ok := ctx.Value(invocationStoredKey{}).(func()); ok {
+		fn()
+	}
 	turns.settle(ctx, s, inv.ID)
 
 	// Detect recovery: successful invocation for a tool that previously failed
@@ -132,6 +135,16 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	}
 
 	return inv, nil
+}
+
+type invocationStoredKey struct{}
+
+// OnInvocationStored returns a context that makes IngestFields call fn as soon
+// as the invocation row is written, before the rest of the record. A caller
+// that has to know this must not wrap the store instead: a wrapper hides what
+// kind of store it is and what else it can do.
+func OnInvocationStored(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, invocationStoredKey{}, fn)
 }
 
 // toDesire converts source.Fields into a model.Desire, reusing the timestamp
