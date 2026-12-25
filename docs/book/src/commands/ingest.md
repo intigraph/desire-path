@@ -54,12 +54,13 @@ read is comes from the same `[entity_use]` table that `dp entity-use` uses:
 a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
 shell call that positively matches the closed read allowlist. Every other
 call is not a read, including any command dp cannot parse, and its input is
-dropped. Every call in the command must be a read call of a read program: any
-other call beside a read (`git log && tool show x`, `tool show x | head`,
-`bash script.sh`, `eval`, `sh -c`, `xargs tool create`) makes the whole
-command not a read, and so does an indirect part: a heredoc or here-string, a
-command or process substitution (`$(…)`, `` `…` ``, `<(…)`), a function, a
-declaration (`export`, `local`), a test or arithmetic command, or `time`.
+dropped. Every call in the command must be a read call of a read program, or a
+pure output filter in a later stage of a `|` pipeline: any other call beside a
+read (`git log && tool show x`, `tool show x | tee f`, `bash script.sh`,
+`eval`, `sh -c`, `xargs tool create`) makes the whole command not a read, and
+so does an indirect part: a heredoc or here-string, a command or process
+substitution (`$(…)`, `` `…` ``, `<(…)`), a function, a declaration
+(`export`, `local`), a test or arithmetic command, or `time`.
 
 - a program's call is a read when its leading words, with its flags and their
   values skipped, match a `read_commands` entry (`"tool show"` matches
@@ -75,6 +76,24 @@ declaration (`export`, `local`), a test or arithmetic command, or `time`.
   `-G -d x`) makes the call not a read, whatever its path. Combined short
   flags are parsed, so `-sX DELETE`, `-sXPOST` and `-sd {}` are seen. With no
   `read_paths`, no POST is a read.
+- a pure output filter keeps a read a read: `curl -s "$Q/entity/x" | jq .x`,
+  `tool list | sort | uniq -c | head -n 5` and `tool show x | wc -l` are
+  reads. A filter is one of `head`, `tail`, `jq`, `wc`, `sort`, `uniq`,
+  `cut`, `tr`, `grep`, `egrep`, `rg` and `column`, named without a path, after
+  the first stage of a `|` pipeline whose other stages are reads or filters.
+  It reads only its standard input: it has no file operand, no redirect of
+  any kind (`> f`, `>> f`, `2>/dev/null`, `< f`), no assignment
+  (`X=1 head`), and every flag in it is on that filter's list of
+  output-only flags. So these are not reads: `| tee f`, `| head f`,
+  `| jq .x f.json`, `| jq --rawfile x f`, `--slurpfile`, `-f`/`--from-file`,
+  `-L` or `--args`, `| sort -o f`, `-T` or `--compress-program`,
+  `| grep -r x .`, `-R`, `-f`, `--file`, `| rg --pre cmd`, `| tail -f`, and an
+  interactive pager (`less`, `more`). A filter word must be quoted or plain:
+  an unquoted `$X`, which could split into flags, or a glob (`*`, `?`, `[`,
+  `{`, `~`), which could name files, makes it not a filter. A filter in the
+  first stage (`head f | tool show x`), after a non-read (`git log | head`),
+  after `&&` or `;`, behind `|&`, `!`, or inside `( )` or `{ }` is not a
+  filter, and is not a read.
 
 With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
