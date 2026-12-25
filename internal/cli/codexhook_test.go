@@ -24,9 +24,11 @@ func codexHookEnv(t *testing.T) (payload string) {
 	dir := t.TempDir()
 	t.Setenv("DESIRE_PATH_METRICS_PUSHGATEWAY", "")
 	t.Setenv("DP_SIGNPOST_ADOPTION_DIR", "")
-	oldCfg, oldDB, oldStdin, oldPhase := configPath, dbPath, os.Stdin, adoptionPhase
+	oldCfg, oldDB, oldStdin, oldPhase, oldWait := configPath, dbPath, os.Stdin, adoptionPhase, source.CodexRolloutWait
 	configPath, dbPath = filepath.Join(dir, "config.toml"), filepath.Join(dir, "dp.db")
-	t.Cleanup(func() { configPath, dbPath, os.Stdin, adoptionPhase = oldCfg, oldDB, oldStdin, oldPhase })
+	t.Cleanup(func() {
+		configPath, dbPath, os.Stdin, adoptionPhase, source.CodexRolloutWait = oldCfg, oldDB, oldStdin, oldPhase, oldWait
+	})
 	rollout := filepath.Join(dir, "rollout-2026-12-24T19-54-36-s1.jsonl")
 	item := `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"CommandExecution","id":"exec-fail-1","status":"failed","exit_code":1}}}` + "\n"
 	if err := os.WriteFile(rollout, []byte(item), 0o600); err != nil {
@@ -202,4 +204,36 @@ func TestCodexInitInstallsTheBundlesPostToolUseLine(t *testing.T) {
 		}
 	}
 	t.Fatal("the bundle no longer carries the line Codex records through")
+}
+
+// A shell call whose rollout record never appears is still written, with an
+// unknown outcome, inside the total limit: the rollout wait leaves room.
+func TestCodexHookWritesTheRowWhenTheRolloutRecordIsLate(t *testing.T) {
+	codexHookEnv(t)
+	t.Setenv("DP_HOOK_TIME_LIMIT", "")
+	t.Setenv("DP_CODEX_HOOK_BUDGET", "")
+	dir := filepath.Dir(dbPath)
+	rollout := filepath.Join(dir, "rollout-2026-12-24T19-54-36-s2.jsonl")
+	if err := os.WriteFile(rollout, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source.CodexRolloutWait = 5 * time.Second
+	payload := `{"session_id":"s2","turn_id":"t1","transcript_path":"` + rollout + `","cwd":"/work","hook_event_name":"PostToolUse",` +
+		`"tool_name":"Bash","tool_input":{"command":"true"},"tool_response":"","tool_use_id":"exec-late-1"}`
+	started := time.Now()
+	if _, err := runPostAdoptionHook(t, payload); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); took > time.Second+hookTestMargin {
+		t.Fatalf("hook held the call for %v", took)
+	}
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v misses=%+v", len(rows), err, hookMisses(t))
+	}
 }

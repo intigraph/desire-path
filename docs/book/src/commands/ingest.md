@@ -54,7 +54,8 @@ from the payload when it carries one (an `error` field, an MCP result's
 `isError`, the `Exit code: N` header apply_patch output starts with). A shell
 call's response is only its output, so its exit code is read from the call's
 `item_completed` record in the rollout, which Codex writes while the hook runs;
-dp waits up to one second for it. `outcome_source` in metadata says which was
+dp waits up to one second for it, cut short so that 300 ms of the hook's total
+time limit remain for writing the row. `outcome_source` in metadata says which was
 used, and `unknown` means the record did not appear in time (not a failure).
 
 The recording command is `dp adoption-hook --phase post`, the line dp's hook
@@ -64,13 +65,46 @@ Codex asks no new hook-trust question. Claude Code payloads reaching the same
 command are left to their own ingest hook. `dp ingest --source codex` also
 accepts a `PostToolUse` payload.
 
-A Codex hook fails open: any dp error, a panic, or the time limit
-(`DP_CODEX_HOOK_BUDGET`, default `3s`, which bounds a locked store) is reported
-on stderr and the hook exits 0 with nothing on stdout, so the turn goes on.
+A Codex hook fails open under the same total time limit as every tool-call
+hook; see [Hook time limit](#hook-time-limit) below.
 
 Responses of mail, calendar, drive, docs, browser and computer-use tools are not
 stored (`tool_response_withheld`); the call, its outcome and its input are, and
 an MCP error message from such a tool is replaced by a generic one.
+
+## Hook time limit
+
+The per-call hook (`dp ingest` for Claude Code, `dp adoption-hook --phase post`
+for Codex) has one total time limit for the whole run, measured from the start
+of the dp process: reading stdin, extracting fields, opening the store, writing
+the record and any network round trip together. The default is one second.
+A missed record is better than a waiting agent.
+
+When the limit runs out, or the record cannot be written (a busy or unavailable
+store, an unreachable remote store, a payload dp cannot read, a panic), the
+call passes: dp exits 0, writes nothing to stdout, and reports the reason in one
+stderr line. The miss is counted under one reason from a fixed set: `timeout`,
+`store_busy`, `store_unavailable`, `remote_unreachable`, `input_unreadable`,
+`payload_invalid`, `panic`, `other`. [`dp stats`](stats.md) shows the counts.
+
+The count is one line appended to `hook-misses.log` next to the database
+(`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
+even when the store is the reason. The append has its own 50 ms cap; a counter
+that cannot be written is reported on stderr and dropped, never waited on.
+A limit that runs out after the record is written (for example during the
+metrics push) is not a miss.
+
+Set the limit with `DP_HOOK_TIME_LIMIT` or the `hook_time_limit` config key,
+both a Go duration such as `1s` or `750ms`; the environment variable wins.
+The older per-call `DP_CODEX_HOOK_BUDGET` is still read, but it can only lower
+the limit, never raise it above the total. Waits inside the hook (the store's
+busy timeout, remote and metrics requests) are all cut off by the total, and
+the wait for a Codex rollout record ends early enough to write the row with an
+unknown outcome rather than miss it.
+
+A payload piped in by hand, one without `hook_event_name` or typed at a
+terminal, is not a hook: it has no time limit and its errors still exit
+non-zero.
 
 ## Codex Stop hooks
 

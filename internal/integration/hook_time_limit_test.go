@@ -63,7 +63,7 @@ func codexHookPayload(t *testing.T, dir string) []byte {
 	b, _ := json.Marshal(map[string]interface{}{
 		"session_id": "c1", "turn_id": "t1", "cwd": "/work", "hook_event_name": "PostToolUse",
 		"transcript_path": filepath.Join(dir, "rollout-2026-12-24T19-54-36-c1.jsonl"),
-		"tool_name": "Bash", "tool_input": map[string]string{"command": "true"}, "tool_response": "", "tool_use_id": "call-1",
+		"tool_name":       "Bash", "tool_input": map[string]string{"command": "true"}, "tool_response": "", "tool_use_id": "call-1",
 	})
 	return b
 }

@@ -53,20 +53,24 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 		// call passes whatever happens. A payload piped in by hand (no hook
 		// event name, or a terminal on stdin) keeps ordinary errors.
 		stderr := cmd.ErrOrStderr()
-		return runHook(stderr, ingestSource, hookTimeLimit(), func(h *hookRun) error {
+		limit := hookTimeLimit()
+		return runHook(stderr, ingestSource, limit, func(h *hookRun) error {
 			if ingestSource != "codex" && isTTY(os.Stdin) {
 				h.notAHook()
 			}
-			limit := int64(1 << 62)
+			inputLimit := int64(1 << 62)
 			if ingestSource == "codex" {
-				limit = codexHookInputLimit
+				inputLimit = codexHookInputLimit
 			}
-			raw, err := readHookInput(os.Stdin, limit)
+			raw, err := readHookInput(os.Stdin, inputLimit)
 			if err != nil {
 				return err
 			}
 			if ingestSource != "codex" && !isHookPayload(raw) {
 				h.notAHook()
+			}
+			if ingestSource == "codex" {
+				fitCodexRolloutWait(limit)
 			}
 			inv, err := doIngestRawSince(raw, ingestSource, hookClockStart())
 			if err != nil {

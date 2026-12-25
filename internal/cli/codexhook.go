@@ -5,12 +5,32 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
+
+	"github.com/scbrown/desire-path/internal/source"
 )
+
+// hookWriteReserve is the part of the hook's time limit kept for writing the
+// row after the wait for a Codex rollout record. A record that is late is
+// then written with an unknown outcome instead of being missed altogether.
+const hookWriteReserve = 300 * time.Millisecond
+
+// fitCodexRolloutWait shortens the rollout wait so it ends inside the limit.
+func fitCodexRolloutWait(limit time.Duration) {
+	left := time.Until(hookClockStart().Add(limit)) - hookWriteReserve
+	if left < 0 {
+		left = 0
+	}
+	if left < source.CodexRolloutWait {
+		source.CodexRolloutWait = left
+	}
+}
 
 // recordCodexToolUse records one Codex PostToolUse payload. It runs inside
 // the hook's total time limit (see runHook) and marks the run recorded once
 // the row is written. Errors carry the miss reason they are counted under.
-func recordCodexToolUse(h *hookRun, raw []byte) error {
+func recordCodexToolUse(h *hookRun, limit time.Duration, raw []byte) error {
+	fitCodexRolloutWait(limit)
 	inv, err := doIngestRaw(raw, "codex")
 	if err == nil && inv != nil {
 		h.markRecorded()

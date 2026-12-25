@@ -86,7 +86,8 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 	// the record and the collector) shares one total time limit. A payload
 	// that is not a Codex tool call is the collector's alone and keeps its
 	// own results.
-	return runHook(os.Stderr, "codex", hookTimeLimit(), func(h *hookRun) error {
+	limit := hookTimeLimit()
+	return runHook(os.Stderr, "codex", limit, func(h *hookRun) error {
 		raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, codexHookInputLimit))
 		collectorInput := func() ([]byte, error) {
 			if len(raw) > adoptionInputLimit {
@@ -98,7 +99,7 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 			h.notAHook()
 			return observeAdoption(cmd, collectorInput)
 		}
-		recordErr := recordCodexToolUse(h, raw)
+		recordErr := recordCodexToolUse(h, limit, raw)
 		// A collector problem is reported, never an exit status that could
 		// hold the turn, and never counted as a missed record.
 		if err := observeAdoption(cmd, collectorInput); err != nil {
