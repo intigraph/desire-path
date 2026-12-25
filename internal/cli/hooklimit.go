@@ -117,6 +117,7 @@ func missed(reason string, err error) error {
 
 // hookRun is the state one hook invocation shares with its time limit.
 type hookRun struct {
+	arm              chan time.Time
 	passThrough      atomic.Bool
 	recorded         atomic.Bool
 	invocationStored atomic.Bool
@@ -127,6 +128,38 @@ type hookRun struct {
 // example a payload piped into dp ingest by hand). Its result is then
 // returned as it is, with no time limit and no miss count.
 func (h *hookRun) notAHook() { h.passThrough.Store(true) }
+
+// armNow starts the time limit from now. A run whose hook signal was absent
+// calls it once its input turns out to be a hook payload, so the time spent
+// reading that input never counts against it.
+func (h *hookRun) armNow() {
+	select {
+	case h.arm <- time.Now():
+	default:
+	}
+}
+
+// hookSignalEnv names environment variables a harness sets for the hook
+// commands it runs, and not for an ordinary shell: Claude Code and Cursor
+// both set their project directory for a hook.
+var hookSignalEnv = []string{"CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR"}
+
+// hookSignalled reports whether this run is a harness hook by the hook's own
+// signal, before any input is read. Every Codex line dp installs is a hook,
+// so --source codex is always one. Without a signal a run is a hook only
+// once its payload names a hook event; a payload fed by hand from a slow
+// producer is therefore never cut by the limit while it is still arriving.
+func hookSignalled(sourceName string) bool {
+	if sourceName == "codex" {
+		return true
+	}
+	for _, k := range hookSignalEnv {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // markRecorded says the record is written. A time limit that runs out after
 // this point (for example on a metrics push) is not a missed record.
@@ -152,8 +185,15 @@ func (h *hookRun) markAdopting() { h.adopting.Store(true) }
 // which a harness may read as a hook decision. When the limit runs out fn is
 // abandoned; the process exits soon after, and SQLite rolls back any write
 // it left open.
-func runHook(stderr io.Writer, sourceName string, limit time.Duration, fn func(*hookRun) error) error {
-	h := &hookRun{}
+//
+// signalled says the run is known to be a hook before it starts (see
+// hookSignalled): the limit then counts from the start of the process. An
+// unsignalled run has no limit until fn calls armNow.
+func runHook(stderr io.Writer, sourceName string, limit time.Duration, signalled bool, fn func(*hookRun) error) error {
+	h := &hookRun{arm: make(chan time.Time, 1)}
+	if signalled {
+		h.arm <- hookClockStart()
+	}
 	done := make(chan error, 1)
 	go func() {
 		defer func() {
@@ -164,13 +204,20 @@ func runHook(stderr io.Writer, sourceName string, limit time.Duration, fn func(*
 		done <- fn(h)
 	}()
 
-	timer := time.NewTimer(time.Until(hookClockStart().Add(limit)))
-	defer timer.Stop()
-
+	var timerC <-chan time.Time
 	var err error
-	select {
-	case err = <-done:
-	case <-timer.C:
+wait:
+	for {
+		select {
+		case start := <-h.arm:
+			timer := time.NewTimer(time.Until(start.Add(limit)))
+			defer timer.Stop()
+			timerC = timer.C
+			continue
+		case err = <-done:
+			break wait
+		case <-timerC:
+		}
 		if h.passThrough.Load() {
 			return <-done
 		}
@@ -207,8 +254,12 @@ func classifyHookErr(err error) string {
 		strings.Contains(msg, "database table is locked") {
 		return missStoreBusy
 	}
+	// A store that could not be opened is first checked for a network cause:
+	// a remote store that cannot be reached is remote_unreachable, not
+	// store_unavailable.
 	var he *hookErr
-	if errors.As(err, &he) {
+	tagged := errors.As(err, &he)
+	if tagged && he.reason != missStoreUnavailable {
 		return he.reason
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -217,6 +268,9 @@ func classifyHookErr(err error) string {
 	var netErr net.Error
 	if errors.As(err, &netErr) || storeMode == "remote" && strings.Contains(msg, "remote") {
 		return missRemoteUnreachable
+	}
+	if tagged {
+		return he.reason
 	}
 	return missOther
 }

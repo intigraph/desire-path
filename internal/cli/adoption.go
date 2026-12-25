@@ -87,7 +87,7 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 	// that is not a Codex tool call is the collector's alone and keeps its
 	// own results.
 	limit := hookTimeLimit()
-	return runHook(os.Stderr, "codex", limit, func(h *hookRun) error {
+	return runHook(os.Stderr, "codex", limit, true, func(h *hookRun) error {
 		raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, codexHookInputLimit))
 		collectorInput := func() ([]byte, error) {
 			if len(raw) > adoptionInputLimit {

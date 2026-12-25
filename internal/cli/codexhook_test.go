@@ -24,6 +24,9 @@ func codexHookEnv(t *testing.T) (payload string) {
 	dir := t.TempDir()
 	t.Setenv("DESIRE_PATH_METRICS_PUSHGATEWAY", "")
 	t.Setenv("DP_SIGNPOST_ADOPTION_DIR", "")
+	for _, k := range hookSignalEnv {
+		t.Setenv(k, "")
+	}
 	oldCfg, oldDB, oldStdin, oldPhase, oldWait := configPath, dbPath, os.Stdin, adoptionPhase, source.CodexRolloutWait
 	configPath, dbPath = filepath.Join(dir, "config.toml"), filepath.Join(dir, "dp.db")
 	t.Cleanup(func() {
@@ -155,13 +158,13 @@ func TestIngestCodexFailsOpenOnMalformedInput(t *testing.T) {
 func TestRunHookRecoversPanicsAndErrors(t *testing.T) {
 	codexHookEnv(t)
 	var stderr bytes.Buffer
-	if err := runHook(&stderr, "codex", time.Second, func(*hookRun) error { panic("boom") }); err != nil {
+	if err := runHook(&stderr, "codex", time.Second, true, func(*hookRun) error { panic("boom") }); err != nil {
 		t.Fatal(err)
 	}
-	if err := runHook(&stderr, "codex", time.Second, func(*hookRun) error { return errors.New("store refused") }); err != nil {
+	if err := runHook(&stderr, "codex", time.Second, true, func(*hookRun) error { return errors.New("store refused") }); err != nil {
 		t.Fatal(err)
 	}
-	if err := runHook(&stderr, "codex", 20*time.Millisecond, func(*hookRun) error { time.Sleep(time.Second); return nil }); err != nil {
+	if err := runHook(&stderr, "codex", 20*time.Millisecond, true, func(*hookRun) error { time.Sleep(time.Second); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"boom", "store refused", "time limit"} {

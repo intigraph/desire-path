@@ -51,10 +51,14 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 
 		// A tool-call hook: one total time limit for the whole run, and the
 		// call passes whatever happens. A payload piped in by hand (no hook
-		// event name, or a terminal on stdin) keeps ordinary errors.
+		// event name, or a terminal on stdin) keeps ordinary errors. Whether
+		// the run is a hook is decided from the hook's own signal before the
+		// limit starts; without one, the limit starts only once a hook
+		// payload has been read.
 		stderr := cmd.ErrOrStderr()
 		limit := hookTimeLimit()
-		return runHook(stderr, ingestSource, limit, func(h *hookRun) error {
+		signalled := hookSignalled(ingestSource)
+		return runHook(stderr, ingestSource, limit, signalled, func(h *hookRun) error {
 			if ingestSource != "codex" && isTTY(os.Stdin) {
 				h.notAHook()
 			}
@@ -68,6 +72,8 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			}
 			if ingestSource != "codex" && !isHookPayload(raw) {
 				h.notAHook()
+			} else if !signalled {
+				h.armNow()
 			}
 			if ingestSource == "codex" {
 				fitCodexRolloutWait(limit)

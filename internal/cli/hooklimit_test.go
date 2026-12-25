@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -106,7 +108,8 @@ func TestCodexBudgetCannotExceedTheTotal(t *testing.T) {
 }
 
 // A slow remote store: the Claude Code hook returns within its limit, exits
-// 0 with nothing on stdout, and the miss is counted as a timeout.
+// 0 with nothing on stdout, and the miss is counted as a timeout. The run
+// has no hook signal, so its limit starts once the hook payload is read.
 func TestClaudeHookPassesWithinTheLimitOnASlowRemote(t *testing.T) {
 	codexHookEnv(t)
 	t.Setenv("DP_HOOK_TIME_LIMIT", "300ms")
@@ -187,9 +190,11 @@ func TestManualIngestKeepsItsErrors(t *testing.T) {
 }
 
 // A stalled stdin is inside the limit too: the harness never closing the
-// pipe must not hold the call.
+// pipe must not hold the call. Claude Code's hook signal says it is a hook
+// before anything is read.
 func TestHookLimitCoversReadingStdin(t *testing.T) {
 	codexHookEnv(t)
+	t.Setenv("CLAUDE_PROJECT_DIR", "/work")
 	t.Setenv("DP_HOOK_TIME_LIMIT", "200ms")
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -213,12 +218,55 @@ func TestHookLimitCoversReadingStdin(t *testing.T) {
 	}
 }
 
+// A payload fed by hand from a slow producer that is not a terminal and not
+// a hook is never cut by the hook limit: the run has no hook signal, so the
+// limit has not started while the input is still arriving.
+func TestSlowManualIngestIsNotCutByTheHookLimit(t *testing.T) {
+	codexHookEnv(t)
+	t.Setenv("DP_HOOK_TIME_LIMIT", "200ms")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = oldStdin }()
+	go func() {
+		w.WriteString(`{"tool_name":"Read",`)
+		time.Sleep(1200 * time.Millisecond)
+		w.WriteString(`"session_id":"m1","cwd":"/work","tool_input":{"file_path":"/x"}}`)
+		w.Close()
+	}()
+	var stderr bytes.Buffer
+	rootCmd.SetErr(&stderr)
+	defer rootCmd.SetErr(nil)
+	rootCmd.SetArgs([]string{"ingest", "--source", "claude-code", "--db", dbPath})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("manual ingest: %v (stderr %s)", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "time limit") {
+		t.Fatalf("manual ingest was cut by the hook limit: %s", stderr.String())
+	}
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil || len(rows) != 1 || rows[0].ToolName != "Read" {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	if st := hookMisses(t); st.Total != 0 {
+		t.Fatalf("a manual ingest was counted as a missed hook record: %+v", st)
+	}
+}
+
 // Counting never blocks: an unwritable counter is reported and dropped.
 func TestCountHookMissNeverFailsTheHook(t *testing.T) {
 	codexHookEnv(t)
 	dbPath = filepath.Join(t.TempDir(), "no-such-dir", "dp.db")
 	var stderr bytes.Buffer
-	if err := runHook(&stderr, "codex", time.Second, func(*hookRun) error { return errors.New("x") }); err != nil {
+	if err := runHook(&stderr, "codex", time.Second, true, func(*hookRun) error { return errors.New("x") }); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stderr.String(), "not counted") {
@@ -232,6 +280,11 @@ func TestClassifyHookErr(t *testing.T) {
 		missPayloadInvalid: missed(missPayloadInvalid, errors.New("extracting fields")),
 		missOther:          errors.New("something else"),
 		missTimeout:        context.DeadlineExceeded,
+		// A remote store that cannot be reached while it is opened is
+		// remote_unreachable, not store_unavailable.
+		missRemoteUnreachable: missed(missStoreUnavailable, fmt.Errorf("open store: %w",
+			&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")})),
+		missStoreUnavailable: missed(missStoreUnavailable, errors.New("open store: permission denied")),
 	}
 	for want, err := range cases {
 		if got := classifyHookErr(err); got != want {
@@ -285,7 +338,7 @@ func TestHookCountsAPartlyWrittenRecordAsPartial(t *testing.T) {
 	fields := &source.Fields{ToolName: "Bash", InstanceID: "s1", Error: "exit 1"}
 
 	var stderr bytes.Buffer
-	err = runHook(&stderr, "codex", 200*time.Millisecond, func(h *hookRun) error {
+	err = runHook(&stderr, "codex", 200*time.Millisecond, true, func(h *hookRun) error {
 		_, err := ingest.IngestFields(context.Background(), invocationWatch{Store: slow, h: h}, fields, "codex")
 		return err
 	})
@@ -308,7 +361,7 @@ func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	var stderr bytes.Buffer
-	err := runHook(&stderr, "codex", 100*time.Millisecond, func(h *hookRun) error {
+	err := runHook(&stderr, "codex", 100*time.Millisecond, true, func(h *hookRun) error {
 		h.markRecorded()
 		h.markAdopting()
 		<-release
@@ -322,7 +375,7 @@ func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 		t.Fatalf("misses = %+v, stderr %s", st, stderr.String())
 	}
 	// A recorded call with no collector running is still not a miss.
-	err = runHook(&stderr, "codex", 50*time.Millisecond, func(h *hookRun) error {
+	err = runHook(&stderr, "codex", 50*time.Millisecond, true, func(h *hookRun) error {
 		h.markRecorded()
 		<-release
 		return nil

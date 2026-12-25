@@ -3,10 +3,15 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,6 +121,42 @@ func TestHookTimeLimitFastPathRecords(t *testing.T) {
 	out, stderr, err := e.run(claudeHookPayload(t), "ingest", "--source", "claude-code")
 	if err != nil || out != "" {
 		t.Fatalf("err=%v stdout=%q stderr=%q", err, out, stderr)
+	}
+	st := e.hookMisses()
+	if st.TotalDesires != 1 || st.HookMisses.Total != 0 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// A payload fed by hand from a producer slower than the default limit, on a
+// pipe and with no hook signal, is an ordinary command: it is recorded, not
+// cut and counted as a miss.
+func TestHookTimeLimitSlowManualPipeIsNotAHook(t *testing.T) {
+	e := newEnv(t)
+	cmd := exec.Command(dpBin, "ingest", "--source", "claude-code")
+	cmd.Env = append(os.Environ(),
+		"HOME="+e.home,
+		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
+		"XDG_CACHE_HOME="+filepath.Join(e.home, ".cache"),
+		"CLAUDE_PROJECT_DIR=",
+		"CURSOR_PROJECT_DIR=",
+	)
+	pr, pw := io.Pipe()
+	cmd.Stdin = pr
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pw.Write([]byte(`{"tool_name":"Read",`))
+	time.Sleep(1500 * time.Millisecond)
+	pw.Write([]byte(`"session_id":"m1","cwd":"/work","tool_input":{"path":"x"},"error":"no such file"}`))
+	pw.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("manual ingest: %v\nstderr: %s", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "time limit") {
+		t.Fatalf("manual ingest was cut by the hook limit: %s", stderr.String())
 	}
 	st := e.hookMisses()
 	if st.TotalDesires != 1 || st.HookMisses.Total != 0 {

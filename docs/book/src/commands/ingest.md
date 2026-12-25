@@ -108,9 +108,17 @@ busy timeout, remote and metrics requests) are all cut off by the total, and
 the wait for a Codex rollout record ends early enough to write the row with an
 unknown outcome rather than miss it.
 
+Whether a run is a hook is decided from the hook's own signal before the
+limit starts. `--source codex` is always a hook (every Codex line dp installs
+is one), and so is a run with `CLAUDE_PROJECT_DIR` or `CURSOR_PROJECT_DIR` set,
+which Claude Code and Cursor set for the hook commands they run: for these the
+limit counts from the start of the process, reading stdin included. A run
+without that signal has no limit while its input arrives; only when the input
+turns out to name a `hook_event_name` does the limit start, from that moment.
+
 A payload piped in by hand, one without `hook_event_name` or typed at a
-terminal, is not a hook: it has no time limit and its errors still exit
-non-zero.
+terminal, is not a hook: it has no time limit, however slowly its producer
+writes, and its errors still exit non-zero.
 
 ## Codex Stop hooks
 
