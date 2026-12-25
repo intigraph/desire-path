@@ -84,13 +84,15 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 	}
 	// The post phase is also Codex's per-call hook, so the record and the
 	// collector share one total time limit. The same line runs under Claude
-	// Code too, so the run is known to be a Codex call only once its payload
-	// is read: the limit starts then, as it does for an unsignalled ingest
-	// hook, and a Claude Code payload that is slow to arrive is never cut or
+	// Code too, which sets its hook signal (CLAUDE_PROJECT_DIR) and Codex
+	// does not. Without that signal the run is Codex's and its limit counts
+	// from the start of the process, reading stdin included. With it, the
+	// run is a Codex call only once its payload says so: the limit starts
+	// then, and a Claude Code payload that is slow to arrive is never cut or
 	// counted as a Codex miss. A payload that is not a Codex tool call is the
 	// collector's alone and keeps its own results.
 	limit := hookTimeLimit()
-	return runHook(os.Stderr, "codex", limit, false, func(h *hookRun) error {
+	return runHook(os.Stderr, "codex", limit, !otherHarnessHook(), func(h *hookRun) error {
 		raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, codexHookInputLimit))
 		collectorInput := func() ([]byte, error) {
 			if len(raw) > adoptionInputLimit {
@@ -114,6 +116,17 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 		}
 		return recordErr
 	})
+}
+
+// otherHarnessHook reports whether a harness other than Codex has set its
+// hook signal for this run (see hookSignalEnv).
+func otherHarnessHook() bool {
+	for _, k := range hookSignalEnv {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func observeAdoption(cmd *cobra.Command, input func() ([]byte, error)) (result error) {

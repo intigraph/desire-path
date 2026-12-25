@@ -36,22 +36,31 @@ var codexExitHeader = regexp.MustCompile(`\AExit code: (-?[0-9]+)\b`)
 
 // privateContentMarkers name tools whose responses carry a person's mail,
 // calendar, documents or browsing. Their response text is never stored; the
-// call itself (name, session, outcome) still is. A marker matches one whole
-// word of the tool name (see toolNameWords), so "docs" hides google_docs but
-// not a docstring tool, and "drive" hides google_drive but not a driver.
-var privateContentMarkers = map[string]bool{
-	"mail": true, "mails": true, "email": true, "emails": true, "gmail": true,
-	"mailbox": true, "webmail": true,
-	"calendar": true, "gcal": true,
-	"drive": true, "gdrive": true, "docs": true, "gdocs": true,
-	"browser": true, "chrome": true, "playwright": true, "computeruse": true,
-}
+// call itself (name, session, outcome) still is.
+//
+// A marker is matched against each word of the tool name (see
+// toolNameParts), not against the whole name, so a marker inside an
+// unrelated word does not hide a tool. Edge markers hide a word that starts
+// or ends with them: "mail" hides gmail, hotmail, protonmail and mailbox,
+// "drive" hides googledrive and onedrive, "docs" hides gdocs. Inner markers
+// hide a word that contains them anywhere: calendars, browserbase,
+// googlecalendar. Trailing digits are ignored, so gmail2 is mail too.
+var (
+	privateEdgeMarkers  = []string{"mail", "mails", "drive", "drives", "docs", "gcal"}
+	privateInnerMarkers = []string{"calendar", "browser", "chrome", "playwright", "computeruse"}
+	// ordinaryWords start or end with an edge marker but name no private
+	// content: a mail server's config linter, a hardware driver, a docstring.
+	ordinaryWords = map[string]bool{
+		"mailer": true, "mailers": true, "driver": true, "drivers": true,
+		"docstring": true, "docstrings": true,
+	}
+)
 
 // PrivateContentTool reports whether a tool's response must not be stored.
 func PrivateContentTool(toolName string) bool {
-	words := toolNameWords(toolName)
+	words := toolNameParts(toolName)
 	for i, word := range words {
-		if privateContentMarkers[word] {
+		if privateWord(word) {
 			return true
 		}
 		if word == "computer" && i+1 < len(words) && words[i+1] == "use" {
@@ -61,33 +70,62 @@ func PrivateContentTool(toolName string) bool {
 	return false
 }
 
-// toolNameWords splits a tool name into lower-case words at every character
-// that is not a letter or digit and at each lower-to-upper case change, so
-// mcp__google_drive__read, claude-in-chrome and sendMail all split cleanly.
-func toolNameWords(name string) []string {
+func privateWord(word string) bool {
+	word = strings.TrimRightFunc(word, unicode.IsDigit)
+	if word == "" || ordinaryWords[word] {
+		return false
+	}
+	for _, m := range privateEdgeMarkers {
+		if strings.HasPrefix(word, m) || strings.HasSuffix(word, m) {
+			return true
+		}
+	}
+	for _, m := range privateInnerMarkers {
+		if strings.Contains(word, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// toolNameParts splits a tool name into lower-case words at every character
+// that is not a letter or digit, and returns each such run both whole and
+// split again at each lower-to-upper case change, so mcp__google_drive__read,
+// claude-in-chrome, sendMail and PlayWright all yield a matching word.
+func toolNameParts(name string) []string {
 	var words []string
-	var cur []rune
-	flush := func() {
+	var run, cur []rune
+	runStart := 0
+	flushCur := func() {
 		if len(cur) > 0 {
 			words = append(words, strings.ToLower(string(cur)))
 			cur = cur[:0]
 		}
+	}
+	flushRun := func() {
+		flushCur()
+		if len(words)-runStart > 1 {
+			words = append(words, strings.ToLower(string(run)))
+		}
+		run = run[:0]
+		runStart = len(words)
 	}
 	prevLower := false
 	for _, r := range name {
 		switch {
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			if unicode.IsUpper(r) && prevLower {
-				flush()
+				flushCur()
 			}
 			cur = append(cur, r)
+			run = append(run, r)
 			prevLower = unicode.IsLower(r) || unicode.IsDigit(r)
 		default:
-			flush()
+			flushRun()
 			prevLower = false
 		}
 	}
-	flush()
+	flushRun()
 	return words
 }
 

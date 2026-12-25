@@ -236,3 +236,89 @@ func TestPrivateContentToolMatchesWholeWords(t *testing.T) {
 		}
 	}
 }
+
+// oldPrivateContentTool is the substring rule PrivateContentTool replaced,
+// kept here so the new rule can be checked against every name it hid.
+func oldPrivateContentTool(toolName string) bool {
+	name := strings.ToLower(toolName)
+	for _, marker := range []string{
+		"mail", "calendar", "gcal", "drive", "docs", "browser", "chrome",
+		"playwright", "computer_use", "computer-use", "computeruse",
+	} {
+		if strings.Contains(name, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// realToolNames are tool names from this repository's tests and fixtures, the
+// harnesses' own mail, calendar, drive and browser tools, and compound names
+// the substring rule hid: run-together, plural, numbered and other providers.
+var realToolNames = []string{
+	"Bash", "Read", "Edit", "Write", "WebFetch", "apply_patch", "shell",
+	"mcp__acme__fetch", "mcp__acme_crm__get", "mcp__bobbin__read_chunk", "mcp__custom__ReadFile",
+	"mcp__example__quipu_query", "mcp__forgejo__get_me", "mcp__lifegraph__query",
+	"mcp__memory__search", "mcp__node_repl__js", "mcp__postgres__query",
+	"mcp__homelab__quipu_search", "mcp__homelab__quipu_query", "mcp__homelab__service_health",
+	"mcp__quipu__quipu_query", "mcp__quipu__quipu_import_promote", "mcp__claude_ai_quipu__ask",
+	"mcp__x__computers", "mcp__term__chromatic",
+	"mcp__chrome__get_page_text", "mcp__claude_ai_Claude_Docs__read",
+	"mcp__claude_ai_Gmail__get_thread", "mcp__claude_ai_Gmail__search_threads",
+	"mcp__claude_ai_Google_Calendar__get_event", "mcp__claude_ai_Google_Calendar__list_events",
+	"mcp__claude_ai_Google_Drive__read_file_content", "mcp__claude_ai_Google_Drive__search_files",
+	"mcp__Claude_Browser__click", "mcp__claude-in-chrome__get_page_text",
+	"mcp__claude-in-chrome__read_page", "mcp__codex_apps__gmail_search_emails",
+	"mcp__computer_use__screenshot", "mcp__gcal__events", "mcp__google_calendar__list_events",
+	"mcp__google_drive__read", "mcp__google_drive__read_file_content", "mcp__mail__send",
+	"mcp__playwright__browser_snapshot", "mcp__synthetic_mail__get_thread",
+	"send_email", "sendMail", "GoogleDrive", "google-docs", "computer-use", "computeruse",
+	"mcp__browserbase__browserbase_session_create", "browserbase_session_create", "BrowserBase",
+	"mcp__protonmail__read", "mcp__hotmail__list", "mcp__fastmail__search", "ProtonMail_send",
+	"mcp__x__list_calendars", "mcp__gmail2__search", "mcp__googledrive__list",
+	"mcp__googlecalendar__events", "googledocs_read", "mcp__onedrive__get", "mcp__gdrive__read",
+	"mcp__gdocs__get", "mcp__webmail__inbox", "get_mailbox", "mcp__icalendar__parse",
+	"PlayWright_click", "mcp__headlessbrowser__open", "mcp__chromedriver__run",
+	"mcp__x__get_emails", "mcp__x__mail_merge", "mcp__x__gcalendar_list",
+	// The substring rule hid these, but each is an ordinary word.
+	"mcp__lint__docstring_check", "mcp__hw__list_drivers", "mcp__build__screwdriver",
+	"mcp__repo__mailer_config_lint", "mcp__x__dockerdocsite",
+}
+
+// ordinaryOldHits are the only names in realToolNames the substring rule hid
+// that the word rule deliberately keeps: a marker inside an ordinary word.
+var ordinaryOldHits = map[string]bool{
+	"mcp__lint__docstring_check": true, "mcp__hw__list_drivers": true,
+	"mcp__build__screwdriver": true, "mcp__repo__mailer_config_lint": true,
+	"mcp__x__dockerdocsite": true,
+}
+
+func TestPrivateContentToolHidesEveryNameTheSubstringRuleHid(t *testing.T) {
+	hits := 0
+	for _, tool := range realToolNames {
+		if !oldPrivateContentTool(tool) {
+			if PrivateContentTool(tool) {
+				t.Errorf("%s: hidden, though the substring rule kept it", tool)
+			}
+			continue
+		}
+		hits++
+		if ordinaryOldHits[tool] {
+			if PrivateContentTool(tool) {
+				t.Errorf("%s: an ordinary word must not hide its tool", tool)
+			}
+			continue
+		}
+		if !PrivateContentTool(tool) {
+			t.Errorf("%s: the substring rule hid it, and it must stay hidden", tool)
+		}
+	}
+	for tool := range ordinaryOldHits {
+		if !oldPrivateContentTool(tool) {
+			t.Errorf("%s: listed as an ordinary hit, but the substring rule kept it", tool)
+		}
+	}
+	if hits < 50 {
+		t.Fatalf("only %d names were hidden by the substring rule: the table lost its private names", hits)
+	}
+}

@@ -170,10 +170,15 @@ A Codex hook fails open under the same total time limit as every tool-call
 hook; see [Hook time limit](#hook-time-limit) below.
 
 Responses of mail, calendar, drive, docs, browser and computer-use tools are not
-stored. The tool name is matched by whole words (split at `_`, `-`, `.` and
-case changes), so `google_drive` and `gmail_search` are withheld while a
-`list_drivers` or `docstring_check` tool keeps its response (`tool_response_withheld`); the call, its outcome and its input are, and
-an MCP error message from such a tool is replaced by a generic one.
+stored (`tool_response_withheld`); the call, its outcome and its input are, and
+an MCP error message from such a tool is replaced by a generic one. The tool
+name is matched word by word (split at `_`, `-`, `.` and case changes, each
+word also taken whole): a word that starts or ends with `mail`, `drive`, `docs`
+or `gcal`, or contains `calendar`, `browser`, `chrome` or `playwright`, marks
+the tool, as does `computer use`. So `google_drive`, `gmail2`, `protonmail`,
+`googlecalendar`, `calendars` and `browserbase_session_create` are withheld,
+while a `list_drivers`, `docstring_check` or `mailer_config_lint` tool keeps
+its response.
 
 ## Hook time limit
 
@@ -184,8 +189,11 @@ and credential redaction ([Stored text and privacy](../privacy.md)), opening
 the store, writing the record and any network round trip together. The default
 is one second. A run that is not known to be a hook before its input is read
 starts counting once the input shows it is one: `dp ingest` without a
-harness's hook signal, and `dp adoption-hook --phase post`, which runs under
-Claude Code as well and is a Codex call only when its payload says so.
+harness's hook signal, and `dp adoption-hook --phase post` when Claude Code's
+hook signal (`CLAUDE_PROJECT_DIR`) is set, since that line is then a Codex call
+only if its payload says so. Under Codex, which sets no such signal, the limit
+of `dp adoption-hook --phase post` counts from the start of the process, so
+reading stdin counts too.
 A missed record is better than a waiting agent.
 
 When the limit runs out, or the record cannot be written (a busy or unavailable
