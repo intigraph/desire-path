@@ -91,7 +91,7 @@ func runIngestCommand(stderr io.Writer, ingestSource, verb string) error {
 			return nil
 		}
 		if ingestSource == "codex" {
-			fitCodexRolloutWait(limit)
+			fitCodexRolloutWait(h, limit)
 		}
 		inv, err := doIngestHook(h, raw, ingestSource, hookClockStart())
 		if err != nil {

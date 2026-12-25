@@ -182,7 +182,10 @@ for Codex) has one total time limit for the whole run, measured from the start
 of the dp process: reading stdin, extracting fields, applying the no-store rule
 and credential redaction ([Stored text and privacy](../privacy.md)), opening
 the store, writing the record and any network round trip together. The default
-is one second.
+is one second. A run that is not known to be a hook before its input is read
+starts counting once the input shows it is one: `dp ingest` without a
+harness's hook signal, and `dp adoption-hook --phase post`, which runs under
+Claude Code as well and is a Codex call only when its payload says so.
 A missed record is better than a waiting agent.
 
 When the limit runs out, or the record cannot be written (a busy or unavailable

@@ -127,6 +127,7 @@ func missed(reason string, err error) error {
 // hookRun is the state one hook invocation shares with its time limit.
 type hookRun struct {
 	arm              chan time.Time
+	armedAt          atomic.Pointer[time.Time]
 	passThrough      atomic.Bool
 	recorded         atomic.Bool
 	invocationStored atomic.Bool
@@ -141,11 +142,25 @@ func (h *hookRun) notAHook() { h.passThrough.Store(true) }
 // armNow starts the time limit from now. A run whose hook signal was absent
 // calls it once its input turns out to be a hook payload, so the time spent
 // reading that input never counts against it.
-func (h *hookRun) armNow() {
-	select {
-	case h.arm <- time.Now():
-	default:
+func (h *hookRun) armNow() { h.armAt(time.Now()) }
+
+// armAt starts the time limit from start, once; a later call does nothing.
+func (h *hookRun) armAt(start time.Time) {
+	if !h.armedAt.CompareAndSwap(nil, &start) {
+		return
 	}
+	h.arm <- start
+}
+
+// limitStart is where this run's time limit counts from: when it was armed,
+// or now for a run not armed yet.
+func (h *hookRun) limitStart() time.Time {
+	if h != nil {
+		if at := h.armedAt.Load(); at != nil {
+			return *at
+		}
+	}
+	return time.Now()
 }
 
 // hookSignalEnv names environment variables a harness sets for the hook
@@ -201,7 +216,7 @@ func (h *hookRun) markAdopting() { h.adopting.Store(true) }
 func runHook(stderr io.Writer, sourceName string, limit time.Duration, signalled bool, fn func(*hookRun) error) error {
 	h := &hookRun{arm: make(chan time.Time, 1)}
 	if signalled {
-		h.arm <- hookClockStart()
+		h.armAt(hookClockStart())
 	}
 	done := make(chan error, 1)
 	go func() {
