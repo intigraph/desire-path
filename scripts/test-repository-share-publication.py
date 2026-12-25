@@ -7,6 +7,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 import sys
@@ -291,8 +292,9 @@ class PendantAdmission(unittest.TestCase):
 
     def test_verifier_requires_admission_and_successful_release(self):
         job = self.jobs()["repository-pendant"]
-        self.assertEqual(job["if"], "always() && needs.goreleaser.result == 'success' && vars.DP_PENDANT_PUBLICATION == 'enabled'")
-        self.assertEqual(job["needs"], "goreleaser")
+        self.assertEqual(job["if"], "always() && needs.goreleaser.result == 'success' && vars.DP_PENDANT_PUBLICATION == 'enabled'"
+                                    " && needs.repository-pendant-admission.outputs.admitted != 'false'")
+        self.assertEqual(job["needs"], ["goreleaser", "repository-pendant-admission"])
         self.assertEqual(job["timeout-minutes"], 45)
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertTrue(any('verify-repository-share.py "$RELEASE_TAG"' in step.get("run", "") for step in job["steps"]))
@@ -303,20 +305,63 @@ class PendantAdmission(unittest.TestCase):
         self.assertEqual(job["needs"], "goreleaser")
         self.assertEqual(job["permissions"], {})
         self.assertEqual(job["env"], {"ADMISSION": "${{ vars.DP_PENDANT_PUBLICATION }}"})
-        script = job["steps"][0]["run"]
         for value, expected in (("", "NOT ADMITTED"), ("disabled", "NOT ADMITTED"),
                                 ("ENABLED", "NOT ADMITTED"), ("enabled\ninjected", "NOT ADMITTED"),
                                 ("enabled", "admitted:")):
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
-                summary = Path(directory) / "summary"
-                result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
-                                        capture_output=True, text=True, check=True,
-                                        env={"PATH": "/usr/bin:/bin", "ADMISSION": value,
-                                             "GITHUB_STEP_SUMMARY": str(summary)})
-                self.assertIn(expected, result.stdout)
-                self.assertIn(expected, summary.read_text())
-                self.assertNotIn("verified", result.stdout.lower())
-                self.assertNotIn("injected", result.stdout)
+            with self.subTest(value=value):
+                stdout, summary, _ = self.record(value)
+                self.assertIn(expected, stdout)
+                self.assertIn(expected, summary)
+                self.assertNotIn("verified", stdout.lower())
+                self.assertNotIn("injected", stdout)
+
+    def record(self, value):
+        """Run the real recording step; return its stdout, summary and job outputs."""
+        job = self.jobs()["repository-pendant-admission"]
+        step = job["steps"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            summary, output = Path(directory) / "summary", Path(directory) / "output"
+            output.touch()
+            env = {"PATH": "/usr/bin:/bin", "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)}
+            if value is not None:
+                env["ADMISSION"] = value
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                                    capture_output=True, text=True, check=True, env=env)
+            steps = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            outputs = {name: steps.get(expression.removeprefix(f"${{{{ steps.{step.get('id')}.outputs.").removesuffix(" }}"), "")
+                       for name, expression in job.get("outputs", {}).items()}
+            return result.stdout, summary.read_text(), outputs
+
+    def verifier_runs(self, value, outputs, release="success"):
+        """Evaluate the verifier's real condition; Actions ignores case in == and !=."""
+        context = {"needs.goreleaser.result": release, "vars.DP_PENDANT_PUBLICATION": value or ""}
+        context.update({f"needs.repository-pendant-admission.outputs.{k}": v for k, v in outputs.items()})
+        verdict = True
+        for term in self.jobs()["repository-pendant"]["if"].split(" && "):
+            if term == "always()":
+                continue
+            match = re.fullmatch(r"([\w.-]+) (==|!=) '([^']*)'", term)
+            self.assertIsNotNone(match, term)
+            name, operator, literal = match.groups()
+            equal = context.get(name, "").lower() == literal.lower()
+            verdict = verdict and equal == (operator == "==")
+        return verdict
+
+    def test_summary_and_verifier_agree_for_every_value(self):
+        for value, admitted in ((None, False), ("", False), ("enabled", True), ("Enabled", False),
+                                ("eNaBlEd", False), ("ENABLED", False), ("disabled", False), ("DISABLED", False),
+                                ("true", False), ("1", False), (" enabled", False), ("enabled ", False),
+                                ("enabled\ninjected", False), ("enabled\nadmitted=true", False)):
+            with self.subTest(value=value):
+                _, summary, outputs = self.record(value)
+                self.assertEqual("NOT ADMITTED" not in summary, admitted)
+                self.assertEqual(self.verifier_runs(value, outputs), admitted)
+                self.assertFalse(self.verifier_runs(value, outputs, release="failure"))
+
+    def test_lost_admission_record_does_not_skip_an_enabled_verifier(self):
+        self.assertTrue(self.verifier_runs("enabled", {}))
+        self.assertFalse(self.verifier_runs("", {}))
+        self.assertFalse(self.verifier_runs("disabled", {}))
 
 
 class ReleaseTagContract(unittest.TestCase):
@@ -332,7 +377,7 @@ class ReleaseTagContract(unittest.TestCase):
         step = next(s for s in release["steps"] if s.get("id") == "release_tag")
         self.assertEqual(release["outputs"]["release_tag"], "${{ steps.release_tag.outputs.tag }}")
         pendant = self.jobs["repository-pendant"]
-        self.assertEqual(pendant["needs"], "goreleaser")
+        self.assertIn("goreleaser", pendant["needs"])
         self.assertIn("needs.goreleaser.result == 'success'", pendant["if"])
         self.assertEqual(pendant["env"]["RELEASE_TAG"], "${{ needs.goreleaser.outputs.release_tag }}")
         checkout = next(s for s in pendant["steps"] if s.get("uses", "").startswith("actions/checkout@"))
