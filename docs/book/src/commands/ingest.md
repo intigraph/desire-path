@@ -85,14 +85,20 @@ store, an unreachable remote store, a payload dp cannot read, a panic), the
 call passes: dp exits 0, writes nothing to stdout, and reports the reason in one
 stderr line. The miss is counted under one reason from a fixed set: `timeout`,
 `store_busy`, `store_unavailable`, `remote_unreachable`, `input_unreadable`,
-`payload_invalid`, `panic`, `other`. [`dp stats`](stats.md) shows the counts.
+`payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`.
+[`dp stats`](stats.md) shows the counts.
 
 The count is one line appended to `hook-misses.log` next to the database
 (`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
 even when the store is the reason. The append has its own 50 ms cap; a counter
 that cannot be written is reported on stderr and dropped, never waited on.
 A limit that runs out after the record is written (for example during the
-metrics push) is not a miss.
+metrics push) is not a miss, with two exceptions. If only the invocation row
+was written and the limit ran out before the rest of the record (a failed
+call's desire), the miss is counted as `partial`. If the Codex call was
+recorded but the limit ran out while the adoption collector
+(`DP_SIGNPOST_ADOPTION_DIR`) was still observing it, the lost observation is
+counted as `adoption_abandoned`.
 
 Set the limit with `DP_HOOK_TIME_LIMIT` or the `hook_time_limit` config key,
 both a Go duration such as `1s` or `750ms`; the environment variable wins.

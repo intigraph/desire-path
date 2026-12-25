@@ -52,12 +52,20 @@ const (
 	missPayloadInvalid    = "payload_invalid"
 	missPanic             = "panic"
 	missOther             = "other"
+	// missPartial: the invocation row was written, but the limit ran out
+	// before the rest of the record (a failed call's desire) was.
+	missPartial = "partial"
+	// missAdoptionAbandoned: the call was recorded, but the limit ran out
+	// while the adoption collector was still observing it, so that
+	// observation is lost.
+	missAdoptionAbandoned = "adoption_abandoned"
 )
 
 // hookMissReasons lists the reasons in the order dp stats prints them.
 var hookMissReasons = []string{
 	missTimeout, missStoreBusy, missStoreUnavailable, missRemoteUnreachable,
-	missInputUnreadable, missPayloadInvalid, missPanic, missOther,
+	missInputUnreadable, missPayloadInvalid, missPanic, missPartial,
+	missAdoptionAbandoned, missOther,
 }
 
 // hookTimeLimit is DP_HOOK_TIME_LIMIT, else the hook_time_limit config key,
@@ -109,8 +117,10 @@ func missed(reason string, err error) error {
 
 // hookRun is the state one hook invocation shares with its time limit.
 type hookRun struct {
-	passThrough atomic.Bool
-	recorded    atomic.Bool
+	passThrough      atomic.Bool
+	recorded         atomic.Bool
+	invocationStored atomic.Bool
+	adopting         atomic.Bool
 }
 
 // notAHook marks this run as an ordinary command, not a harness hook (for
@@ -121,6 +131,20 @@ func (h *hookRun) notAHook() { h.passThrough.Store(true) }
 // markRecorded says the record is written. A time limit that runs out after
 // this point (for example on a metrics push) is not a missed record.
 func (h *hookRun) markRecorded() { h.recorded.Store(true) }
+
+// markInvocationStored says the invocation row is written, though the rest of
+// the record may not be yet. A time limit that runs out between the two is
+// counted as partial, not as a timeout.
+func (h *hookRun) markInvocationStored() {
+	if h != nil {
+		h.invocationStored.Store(true)
+	}
+}
+
+// markAdopting says the adoption collector has started observing a recorded
+// call. A time limit that runs out from here on abandons that observation,
+// and the loss is counted.
+func (h *hookRun) markAdopting() { h.adopting.Store(true) }
 
 // runHook runs one tool-call hook under the total time limit. The call always
 // passes: an error, a panic or the time limit is reported on stderr, counted
@@ -151,7 +175,17 @@ func runHook(stderr io.Writer, sourceName string, limit time.Duration, fn func(*
 			return <-done
 		}
 		if h.recorded.Load() {
+			if h.adopting.Load() {
+				countHookMiss(stderr, sourceName, missAdoptionAbandoned)
+				fmt.Fprintf(stderr, "dp: adoption observation abandoned (the call is recorded): time limit of %v reached\n", limit)
+				return nil
+			}
 			fmt.Fprintf(stderr, "dp: hook time limit (%v) reached after the call was recorded\n", limit)
+			return nil
+		}
+		if h.invocationStored.Load() {
+			countHookMiss(stderr, sourceName, missPartial)
+			fmt.Fprintf(stderr, "dp: call only partly recorded (the call goes on): time limit of %v reached\n", limit)
 			return nil
 		}
 		countHookMiss(stderr, sourceName, missTimeout)

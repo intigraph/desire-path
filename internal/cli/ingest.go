@@ -72,7 +72,7 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			if ingestSource == "codex" {
 				fitCodexRolloutWait(limit)
 			}
-			inv, err := doIngestRawSince(raw, ingestSource, hookClockStart())
+			inv, err := doIngestHook(h, raw, ingestSource, hookClockStart())
 			if err != nil {
 				return err
 			}
@@ -113,6 +113,29 @@ func doIngestRaw(raw []byte, sourceName string) (*model.Invocation, error) {
 }
 
 func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
+	return doIngestHook(nil, raw, sourceName, started)
+}
+
+// invocationWatch tells a hook run when the invocation row is written, so a
+// time limit that runs out before the rest of the record is counted as
+// partial.
+type invocationWatch struct {
+	store.Store
+	h *hookRun
+}
+
+func (w invocationWatch) RecordInvocation(ctx context.Context, inv model.Invocation) error {
+	err := w.Store.RecordInvocation(ctx, inv)
+	if err == nil {
+		w.h.markInvocationStored()
+	}
+	return err
+}
+
+// doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
+// marks the run recorded as soon as the record is in the store, before the
+// metrics push.
+func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)
@@ -143,10 +166,17 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 	}
 	defer s.Close()
 
-	inv, err := ingest.IngestFields(context.Background(), s, fields, sourceName)
+	var target store.Store = s
+	if h != nil {
+		target = invocationWatch{Store: s, h: h}
+	}
+	inv, err := ingest.IngestFields(context.Background(), target, fields, sourceName)
 	if err != nil {
 		reportMetrics(s, sourceName, started, 1)
 		return nil, err
+	}
+	if h != nil {
+		h.markRecorded()
 	}
 
 	// FUNCTIONAL COUNTERS (aegis-lu5502). Pushed, because `dp ingest` runs once

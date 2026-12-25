@@ -31,7 +31,7 @@ func fitCodexRolloutWait(limit time.Duration) {
 // the row is written. Errors carry the miss reason they are counted under.
 func recordCodexToolUse(h *hookRun, limit time.Duration, raw []byte) error {
 	fitCodexRolloutWait(limit)
-	inv, err := doIngestRaw(raw, "codex")
+	inv, err := doIngestHook(h, raw, "codex", time.Now())
 	if err == nil && inv != nil {
 		h.markRecorded()
 	}

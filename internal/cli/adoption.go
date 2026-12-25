@@ -100,6 +100,9 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 			return observeAdoption(cmd, collectorInput)
 		}
 		recordErr := recordCodexToolUse(h, limit, raw)
+		if h.recorded.Load() && os.Getenv("DP_SIGNPOST_ADOPTION_DIR") != "" {
+			h.markAdopting()
+		}
 		// A collector problem is reported, never an exit status that could
 		// hold the turn, and never counted as a missed record.
 		if err := observeAdoption(cmd, collectorInput); err != nil {

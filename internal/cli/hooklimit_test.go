@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/scbrown/desire-path/internal/ingest"
+	"github.com/scbrown/desire-path/internal/model"
+	"github.com/scbrown/desire-path/internal/source"
 	"github.com/scbrown/desire-path/internal/store"
 )
 
@@ -253,5 +256,81 @@ func TestReadHookMissesBoundsReasons(t *testing.T) {
 	}
 	if st.Total != 3 || st.Last24h != 2 || st.ByReason[missOther] != 1 || st.ByReason["made_up_reason"] != 0 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// slowDesireStore writes invocations at once but holds every desire insert,
+// as a store does when the limit runs out between the two writes.
+type slowDesireStore struct {
+	store.Store
+	release chan struct{}
+}
+
+func (s slowDesireStore) RecordDesire(ctx context.Context, d model.Desire) error {
+	<-s.release
+	return s.Store.RecordDesire(ctx, d)
+}
+
+// A failed call whose invocation row is written but whose desire is not when
+// the limit runs out is counted as partial, not as a timeout.
+func TestHookCountsAPartlyWrittenRecordAsPartial(t *testing.T) {
+	codexHookEnv(t)
+	base, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	slow := slowDesireStore{Store: base, release: make(chan struct{})}
+	defer close(slow.release)
+	fields := &source.Fields{ToolName: "Bash", InstanceID: "s1", Error: "exit 1"}
+
+	var stderr bytes.Buffer
+	err = runHook(&stderr, "codex", 200*time.Millisecond, func(h *hookRun) error {
+		_, err := ingest.IngestFields(context.Background(), invocationWatch{Store: slow, h: h}, fields, "codex")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := hookMisses(t)
+	if st.Total != 1 || st.ByReason[missPartial] != 1 {
+		t.Fatalf("misses = %+v, stderr %s", st, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "partly recorded") {
+		t.Errorf("stderr = %s", stderr.String())
+	}
+}
+
+// When the limit runs out after the call is recorded but while the adoption
+// collector is still observing it, the lost observation is counted.
+func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
+	codexHookEnv(t)
+	release := make(chan struct{})
+	defer close(release)
+	var stderr bytes.Buffer
+	err := runHook(&stderr, "codex", 100*time.Millisecond, func(h *hookRun) error {
+		h.markRecorded()
+		h.markAdopting()
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := hookMisses(t)
+	if st.Total != 1 || st.ByReason[missAdoptionAbandoned] != 1 {
+		t.Fatalf("misses = %+v, stderr %s", st, stderr.String())
+	}
+	// A recorded call with no collector running is still not a miss.
+	err = runHook(&stderr, "codex", 50*time.Millisecond, func(h *hookRun) error {
+		h.markRecorded()
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := hookMisses(t); st.Total != 1 {
+		t.Fatalf("a late finish after the record was counted: %+v", st)
 	}
 }
