@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/intigraph/desire-path/compare/v0.17.1...v0.18.0) (2026-12-25)
+
+
+### Features
+
+* **hook:** put the call down and store it after the hook has returned ([4ceccbe](https://github.com/intigraph/desire-path/commit/4ceccbef5cbd5138534b96639b809c9a681a4386))
+* **hook:** put the call down and store it after the hook has returned ([e48d8ac](https://github.com/intigraph/desire-path/commit/e48d8acf6145a925a7a78d558b9a1b349d87e98c))
+
+
+### Bug Fixes
+
+* **hook:** keep the spool private and let refused calls hold nothing up ([abe571a](https://github.com/intigraph/desire-path/commit/abe571a70c997fa72de564bdd9224dd46ecdcac7))
+
 ## [0.17.1](https://github.com/intigraph/desire-path/compare/v0.17.0...v0.17.1) (2026-12-25)
 
 
