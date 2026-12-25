@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // These payloads are Codex CLI 0.163 PostToolUse hook payloads captured from a
@@ -195,5 +196,43 @@ func TestCodexOtherHookEventsStillRefused(t *testing.T) {
 	_, err := (&codexCLI{}).Extract([]byte(`{"hook_event_name":"PreToolUse","session_id":"s","tool_name":"Bash"}`))
 	if err == nil {
 		t.Fatal("PreToolUse accepted")
+	}
+}
+
+func TestCodexMCPErrorTextIsCutOnARuneBoundary(t *testing.T) {
+	rollout := writeRollout(t)
+	// 499 ASCII bytes and then a three-byte rune straddle the 500-byte limit.
+	text := strings.Repeat("a", 499) + "€" + strings.Repeat("b", 50)
+	f := extractCodex(t, codexPayload(t, rollout, "mcp__homelab__quipu_query", "exec-u1", `{}`,
+		`{"content":[{"type":"text","text":`+quote(text)+`}],"isError":true}`))
+	if !utf8.ValidString(f.Error) {
+		t.Fatalf("error text is not valid UTF-8: %q", f.Error[len(f.Error)-3:])
+	}
+	if f.Error != strings.Repeat("a", 499) {
+		t.Fatalf("error text = %d bytes, want the 499 bytes before the rune", len(f.Error))
+	}
+}
+
+func TestPrivateContentToolMatchesWholeWords(t *testing.T) {
+	for _, tool := range []string{
+		"mcp__codex_apps__gmail_search_emails", "mcp__claude_ai_Gmail__search_threads",
+		"mcp__mail__send", "send_email", "sendMail", "mcp__google_calendar__list_events",
+		"mcp__gcal__events", "mcp__google_drive__read_file_content", "GoogleDrive",
+		"mcp__claude_ai_Claude_Docs__read", "google-docs", "mcp__playwright__browser_snapshot",
+		"mcp__Claude_Browser__click", "mcp__claude-in-chrome__read_page", "mcp__chrome__get_page_text",
+		"mcp__computer_use__screenshot", "computer-use", "computeruse",
+	} {
+		if !PrivateContentTool(tool) {
+			t.Errorf("%s: a private-content tool must be withheld", tool)
+		}
+	}
+	for _, tool := range []string{
+		"Bash", "apply_patch", "mcp__homelab__quipu_search", "mcp__lint__docstring_check",
+		"mcp__hw__list_drivers", "mcp__build__screwdriver", "mcp__term__chromatic",
+		"mcp__repo__mailer_config_lint", "mcp__x__computers", "mcp__x__dockerdocsite",
+	} {
+		if PrivateContentTool(tool) {
+			t.Errorf("%s: an ordinary tool must keep its response", tool)
+		}
 	}
 }

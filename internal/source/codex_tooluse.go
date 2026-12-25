@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Codex has no PostToolUseFailure event: PostToolUse fires for every
@@ -34,21 +36,59 @@ var codexExitHeader = regexp.MustCompile(`\AExit code: (-?[0-9]+)\b`)
 
 // privateContentMarkers name tools whose responses carry a person's mail,
 // calendar, documents or browsing. Their response text is never stored; the
-// call itself (name, session, outcome) still is.
-var privateContentMarkers = []string{
-	"mail", "calendar", "gcal", "drive", "docs", "browser", "chrome",
-	"playwright", "computer_use", "computer-use", "computeruse",
+// call itself (name, session, outcome) still is. A marker matches one whole
+// word of the tool name (see toolNameWords), so "docs" hides google_docs but
+// not a docstring tool, and "drive" hides google_drive but not a driver.
+var privateContentMarkers = map[string]bool{
+	"mail": true, "mails": true, "email": true, "emails": true, "gmail": true,
+	"mailbox": true, "webmail": true,
+	"calendar": true, "gcal": true,
+	"drive": true, "gdrive": true, "docs": true, "gdocs": true,
+	"browser": true, "chrome": true, "playwright": true, "computeruse": true,
 }
 
 // PrivateContentTool reports whether a tool's response must not be stored.
 func PrivateContentTool(toolName string) bool {
-	name := strings.ToLower(toolName)
-	for _, marker := range privateContentMarkers {
-		if strings.Contains(name, marker) {
+	words := toolNameWords(toolName)
+	for i, word := range words {
+		if privateContentMarkers[word] {
+			return true
+		}
+		if word == "computer" && i+1 < len(words) && words[i+1] == "use" {
 			return true
 		}
 	}
 	return false
+}
+
+// toolNameWords splits a tool name into lower-case words at every character
+// that is not a letter or digit and at each lower-to-upper case change, so
+// mcp__google_drive__read, claude-in-chrome and sendMail all split cleanly.
+func toolNameWords(name string) []string {
+	var words []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			words = append(words, strings.ToLower(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	prevLower := false
+	for _, r := range name {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if unicode.IsUpper(r) && prevLower {
+				flush()
+			}
+			cur = append(cur, r)
+			prevLower = unicode.IsLower(r) || unicode.IsDigit(r)
+		default:
+			flush()
+			prevLower = false
+		}
+	}
+	flush()
+	return words
 }
 
 // knownCodexToolUseFields map to universal Fields; the rest goes into Extra.
@@ -173,11 +213,24 @@ func codexResponseOutcome(response json.RawMessage, private bool) (string, strin
 				break
 			}
 		}
-		if len(msg) > 500 {
-			msg = msg[:500]
-		}
+		msg = truncateUTF8(msg, codexErrorLimit)
 	}
 	return msg, "mcp-isError"
+}
+
+// codexErrorLimit bounds the MCP error text kept as a call's error, in bytes.
+const codexErrorLimit = 500
+
+// truncateUTF8 cuts s to at most limit bytes without splitting a rune.
+func truncateUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // codexRolloutOutcome finds the item_completed record whose item.id is id,
