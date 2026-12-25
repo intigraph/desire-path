@@ -45,36 +45,59 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			return fmt.Errorf("--source flag is required (available: %s)", strings.Join(names, ", "))
 		}
 
-		if ingestSource == "codex" {
-			// A Codex hook: dp must never be the reason a turn stops.
-			return failOpen(cmd.ErrOrStderr(), codexHookBudget(), func() error {
-				raw, err := io.ReadAll(os.Stdin)
-				if err != nil {
-					return fmt.Errorf("reading stdin: %w", err)
-				}
-				inv, err := doIngestRaw(raw, ingestSource)
-				if err == nil && inv != nil && jsonOutput {
-					return json.NewEncoder(os.Stdout).Encode(inv)
-				}
+		if source.Get(ingestSource) == nil {
+			return fmt.Errorf("unknown source: %q", ingestSource)
+		}
+
+		// A tool-call hook: one total time limit for the whole run, and the
+		// call passes whatever happens. A payload piped in by hand (no hook
+		// event name, or a terminal on stdin) keeps ordinary errors. Whether
+		// the run is a hook is decided from the hook's own signal before the
+		// limit starts; without one, the limit starts only once a hook
+		// payload has been read.
+		stderr := cmd.ErrOrStderr()
+		limit := hookTimeLimit()
+		signalled := hookSignalled(ingestSource)
+		return runHook(stderr, ingestSource, limit, signalled, func(h *hookRun) error {
+			if ingestSource != "codex" && isTTY(os.Stdin) {
+				h.notAHook()
+			}
+			inputLimit := int64(1 << 62)
+			if ingestSource == "codex" {
+				inputLimit = codexHookInputLimit
+			}
+			raw, err := readHookInput(os.Stdin, inputLimit)
+			if err != nil {
 				return err
-			})
-		}
-
-		inv, err := doIngest(ingestSource)
-		if err != nil {
-			return err
-		}
-		if inv == nil {
-			return nil // filtered by allowlist
-		}
-
-		if jsonOutput {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(inv)
-		}
-		fmt.Fprintf(os.Stderr, "Ingested invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
-		return nil
+			}
+			if ingestSource != "codex" && !isHookPayload(raw) {
+				h.notAHook()
+			} else if !signalled {
+				h.armNow()
+			}
+			if ingestSource == "codex" {
+				fitCodexRolloutWait(limit)
+			}
+			inv, err := doIngestHook(h, raw, ingestSource, hookClockStart())
+			if err != nil {
+				return err
+			}
+			if inv == nil {
+				return nil // filtered by allowlist
+			}
+			h.markRecorded()
+			if jsonOutput {
+				enc := json.NewEncoder(os.Stdout)
+				if ingestSource != "codex" {
+					enc.SetIndent("", "  ")
+				}
+				return enc.Encode(inv)
+			}
+			if ingestSource != "codex" {
+				fmt.Fprintf(stderr, "Ingested invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
+			}
+			return nil
+		})
 	},
 }
 
@@ -96,13 +119,36 @@ func doIngestRaw(raw []byte, sourceName string) (*model.Invocation, error) {
 }
 
 func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
+	return doIngestHook(nil, raw, sourceName, started)
+}
+
+// invocationWatch tells a hook run when the invocation row is written, so a
+// time limit that runs out before the rest of the record is counted as
+// partial.
+type invocationWatch struct {
+	store.Store
+	h *hookRun
+}
+
+func (w invocationWatch) RecordInvocation(ctx context.Context, inv model.Invocation) error {
+	err := w.Store.RecordInvocation(ctx, inv)
+	if err == nil {
+		w.h.markInvocationStored()
+	}
+	return err
+}
+
+// doIngestHook is doIngestRawSince for a hook run h (nil when not a hook). It
+// marks the run recorded as soon as the record is in the store, before the
+// metrics push.
+func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)
 	}
 	fields, err := src.Extract(raw)
 	if err != nil {
-		return nil, fmt.Errorf("extracting fields: %w", err)
+		return nil, missed(missPayloadInvalid, fmt.Errorf("extracting fields: %w", err))
 	}
 
 	// Check track_tools allowlist: if non-empty and tool not listed, skip silently.
@@ -126,14 +172,21 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 
 	s, err := openStore()
 	if err != nil {
-		return nil, fmt.Errorf("open store: %w", err)
+		return nil, missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))
 	}
 	defer s.Close()
 
-	inv, err := ingest.IngestFields(context.Background(), s, fields, sourceName)
+	var target store.Store = s
+	if h != nil {
+		target = invocationWatch{Store: s, h: h}
+	}
+	inv, err := ingest.IngestFields(context.Background(), target, fields, sourceName)
 	if err != nil {
 		reportMetrics(s, sourceName, started, 1)
 		return nil, err
+	}
+	if h != nil {
+		h.markRecorded()
 	}
 
 	// FUNCTIONAL COUNTERS (aegis-lu5502). Pushed, because `dp ingest` runs once

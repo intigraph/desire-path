@@ -171,8 +171,8 @@ func TestSetInvalidStoreMode(t *testing.T) {
 
 func TestValidKeys(t *testing.T) {
 	keys := ValidKeys()
-	if len(keys) != 11 {
-		t.Fatalf("expected 11 keys, got %d", len(keys))
+	if len(keys) != 12 {
+		t.Fatalf("expected 12 keys, got %d", len(keys))
 	}
 	// Verify sorted order.
 	for i := 1; i < len(keys); i++ {
@@ -393,6 +393,24 @@ func TestLoadFromReadError(t *testing.T) {
 	_, err := LoadFrom(dir)
 	if err == nil {
 		t.Fatal("expected error when reading directory as file")
+	}
+}
+
+func TestHookTimeLimitGetSet(t *testing.T) {
+	cfg := &Config{}
+	if err := cfg.Set("hook_time_limit", "750ms"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cfg.Get("hook_time_limit"); got != "750ms" {
+		t.Fatalf("got %q", got)
+	}
+	for _, bad := range []string{"soon", "0s", "-1s"} {
+		if err := cfg.Set("hook_time_limit", bad); err == nil {
+			t.Errorf("hook_time_limit accepted %q", bad)
+		}
+	}
+	if err := cfg.Set("hook_time_limit", ""); err != nil || cfg.HookTimeLimit != "" {
+		t.Fatalf("clearing failed: %v", err)
 	}
 }
 

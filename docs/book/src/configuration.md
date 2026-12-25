@@ -20,6 +20,7 @@ export DESIRE_PATH_CONFIG=/path/to/custom/config.toml
 | `default_source` | string | Default source tag for recorded desires when `--source` is not specified | `""` (empty) |
 | `known_tools` | string | Comma-separated list of known tool names used by `dp similar` | `""` (empty—uses built-in list) |
 | `default_format` | string | Default output format: `"table"` or `"json"` | `"table"` |
+| `hook_time_limit` | duration | Total time limit for one tool-call hook run, such as `1s` or `750ms`; see [Hook time limit](commands/ingest.md#hook-time-limit) | `1s` |
 | `no_store` | JSON array | Extra tool-name globs (or `source:<name>`) whose calls are stored without input, response or error text. See [Stored text and privacy](./privacy.md) | `[]` (built-in list still applies) |
 | `no_store_defaults` | string | `"off"` drops the built-in no-store list (mail, calendar, drive/docs, browser, lifegraph) | `"on"` |
 
@@ -161,6 +162,7 @@ For Claude Code specifically, the hook configuration lives in `~/.claude/setting
 |----------|-------------|---------|
 | `DESIRE_PATH_DB` | Override database path | `export DESIRE_PATH_DB=/tmp/test.db` |
 | `DESIRE_PATH_CONFIG` | Override config file path | `export DESIRE_PATH_CONFIG=/etc/dp/config.toml` |
+| `DP_HOOK_TIME_LIMIT` | Total time limit for one tool-call hook run (wins over `hook_time_limit`) | `export DP_HOOK_TIME_LIMIT=750ms` |
 
 Environment variables take precedence over config file settings but are overridden by command-line flags.
 

@@ -36,8 +36,11 @@ to test the binary and storage. Then generate a tool event in the agent and chec
 executed the configured hook.
 
 If no events arrive, inspect PATH and the installed settings. Check that the
-agent's user can write `~/.dp/desires.db`. The standard installed command hooks
-are not marked asynchronous; no latency guarantee is implied here.
+agent's user can write `~/.dp/desires.db`, and look at the missed records in
+`dp stats`. The standard installed command hooks are not marked asynchronous.
+The ingest hook has one total time limit, one second by default, after which
+the call passes and the miss is counted; see
+[Hook time limit](../commands/ingest.md#hook-time-limit).
 
 ## Corrections and signposting
 

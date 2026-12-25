@@ -16,6 +16,6 @@ book/_build/
 # Legacy local tracker state is never published.
 /.beads/
 
-# Python bytecode
+# Python bytecode from running scripts/*.py in the checkout.
 __pycache__/
 *.pyc

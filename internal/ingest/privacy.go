@@ -3,11 +3,24 @@ package ingest
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/source"
 )
+
+// redactionStall, when set, runs at the start of every redaction pass. It is
+// nil outside tests; SetRedactionStall sets it so a test can prove that a
+// slow redaction pass stays inside the hook's time limit.
+var redactionStall atomic.Pointer[func()]
+
+// SetRedactionStall makes every redaction pass call stall first, and returns
+// the function that removes it. For tests only.
+func SetRedactionStall(stall func()) (restore func()) {
+	redactionStall.Store(&stall)
+	return func() { redactionStall.Store(nil) }
+}
 
 var (
 	policyMu sync.RWMutex
@@ -74,6 +87,9 @@ func withholdText(fields *source.Fields, sourceName string) *source.Fields {
 // gets the response rules. The count, never the matches, is recorded as
 // redacted_credentials.
 func redactStored(fields *source.Fields) *source.Fields {
+	if stall := redactionStall.Load(); stall != nil {
+		(*stall)()
+	}
 	f := *fields
 	total := 0
 	if len(f.ToolInput) > 0 {

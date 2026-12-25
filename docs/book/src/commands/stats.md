@@ -39,6 +39,10 @@ Show summary statistics
       edit_document: 45 (3.6%)
       write_file: 38 (3.0%)
 
+    Missed records:     7 (last 24h: 2)
+      timeout              5
+      store_busy           2
+
     Top tools (by alias):
       Read: 231 (18.5%)
       Grep: 98 (7.9%)
@@ -98,5 +102,17 @@ Top sources reveal which AI tools are generating the most failures. A high failu
 Top desires show the most frequently attempted tool names. These are your highest-priority candidates for creating aliases.
 
 When invocation tracking is enabled, the failure rate breakdown shows which tools have the highest error rates. This can reveal whether certain tools are more prone to naming mismatches or integration issues.
+
+## Missed records
+
+Both forms end with the records tool-call hooks did not write: the total, the
+last 24 hours, and the count for each reason (`timeout`, `store_busy`,
+`store_unavailable`, `remote_unreachable`, `input_unreadable`,
+`payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`). With more than one source, per-source
+counts follow. With `--json` the same numbers are under `hook_misses`
+(`total`, `last_24h`, `by_reason`, `by_source`). The counts come from the local
+counter file `hook-misses.log` next to the database, not from the store, so a
+miss is counted even when the store was its cause. See
+[Hook time limit](ingest.md#hook-time-limit).
 
 Run stats periodically to track the health of your AI coding tool integrations.
