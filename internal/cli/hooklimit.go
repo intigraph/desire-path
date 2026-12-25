@@ -132,6 +132,9 @@ type hookRun struct {
 	recorded         atomic.Bool
 	invocationStored atomic.Bool
 	adopting         atomic.Bool
+	// otherHarness says the input read so far is another harness's payload,
+	// not a Codex call: a limit that runs out then ends the run uncounted.
+	otherHarness atomic.Bool
 }
 
 // notAHook marks this run as an ordinary command, not a harness hook (for
@@ -257,6 +260,10 @@ wait:
 		if h.invocationStored.Load() {
 			countHookMiss(stderr, sourceName, missPartial)
 			fmt.Fprintf(stderr, "dp: call only partly recorded (the call goes on): time limit of %v reached\n", limit)
+			return nil
+		}
+		if h.otherHarness.Load() {
+			fmt.Fprintf(stderr, "dp: hook time limit (%v) reached on another harness's payload\n", limit)
 			return nil
 		}
 		countHookMiss(stderr, sourceName, missTimeout)

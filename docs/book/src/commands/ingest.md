@@ -190,11 +190,15 @@ and credential redaction ([Stored text and privacy](../privacy.md)), opening
 the store, writing the record and any network round trip together. The default
 is one second. A run that is not known to be a hook before its input is read
 starts counting once the input shows it is one: `dp ingest` without a
-harness's hook signal, and `dp adoption-hook --phase post` when Claude Code's
-hook signal (`CLAUDE_PROJECT_DIR`) is set, since that line is then a Codex call
-only if its payload says so. Under Codex, which sets no such signal, the limit
-of `dp adoption-hook --phase post` counts from the start of the process, so
-reading stdin counts too.
+harness's hook signal. The limit of `dp adoption-hook --phase post` always
+counts from the start of the process, reading stdin included, whatever the
+environment says (a Codex process started from a Claude Code session inherits
+`CLAUDE_PROJECT_DIR`). The same line also runs under Claude Code, so the run is
+told apart by its own payload: once a top-level `transcript_path` that is not
+a Codex rollout, or a `hook_event_name` other than `PostToolUse`, has arrived,
+the run is not a Codex call, and a limit that runs out ends it without counting
+a miss. A payload that never arrives, or stalls before either field, is
+counted as a Codex timeout.
 A missed record is better than a waiting agent.
 
 When the limit runs out, or the record cannot be written (a busy or unavailable
