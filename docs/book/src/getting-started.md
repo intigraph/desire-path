@@ -76,8 +76,9 @@ install interception. See [pave](commands/pave.md) for that separate setup.
 ## Troubleshooting
 
 - **Wrong version:** check `command -v dp`. A different binary may appear earlier on PATH.
-- **Metrics diagnostic:** without `DESIRE_PATH_METRICS_PUSHGATEWAY`, v0.7.0 reports
-  that no metrics were pushed on stderr. Local ingestion still works; check the query result.
+- **No metrics:** without `DESIRE_PATH_METRICS_PUSHGATEWAY`, metrics are off and
+  `dp ingest` says nothing about it. Add `--verbose` to see the reason. See
+  [Metrics](metrics.md).
 - **No failures yet:** `dp paths` needs failed invocations. Use the synthetic fixture above
   to distinguish an empty history from a broken setup.
 - **Hook not found:** the agent process needs the same PATH that contains `dp`.

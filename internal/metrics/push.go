@@ -21,11 +21,18 @@
 // and had nothing to say:
 //
 //	desire_path_producer  every ingest, unconditionally: timestamp, duration,
-//	                      exit status, grouped by source. Stale => nothing is
-//	                      ingesting (per agent).
-//	desire_path           only on success: the store totals, UNLABELLED. Stale
-//	                      with a fresh producer => ingests are running and
+//	                      exit status, grouped by instance and source. Stale =>
+//	                      nothing is ingesting (per host and agent).
+//	desire_path           only on success: the store totals, grouped by instance.
+//	                      Stale with a fresh producer => ingests are running and
 //	                      storing nothing.
+//
+// INSTANCE IS A GROUPING KEY ON BOTH GROUPS. Every host has its own store, so the
+// totals are facts about ONE store, not about the fleet. Without the key, two
+// hosts pushing to one gateway replace each other and the gauge flaps between two
+// unrelated stores. The producer group needs it as well: two hosts running the
+// same agent would otherwise share one liveness series, and a dead host would be
+// hidden by a live one. The value is the host name, or EnvInstance when set.
 //
 // SOURCE IS A GROUPING KEY, NOT A BODY LABEL, AND THAT IS LOAD-BEARING. A POST to
 // the gateway replaces every sample sharing a metric NAME within the group, so two
@@ -37,11 +44,16 @@
 // identity stable per source, which matters because a churning label defeats an
 // alert's `for:` clock (aegis-m8omn).
 //
-// FAILS OPEN, LOUDLY. An unset variable, a missing credential or an unreachable
-// gateway must never fail an ingest — the ingest is the point and the metric is
-// the observation of it. Every path returns a reason and none is fatal, but none
-// is silent either: a metrics pipeline that quietly does nothing is the thing
-// being guarded against.
+// FAILS OPEN, LOUDLY. A missing credential or an unreachable gateway must never
+// fail an ingest — the ingest is the point and the metric is the observation of
+// it. Every path returns a reason and none is fatal, but none is silent either: a
+// metrics pipeline that quietly does nothing is the thing being guarded against.
+//
+// UNSET IS NOT A FAILURE. With no gateway configured, metrics are off by choice
+// and Report prints nothing unless asked (dp ingest --verbose). Ingest runs on
+// every tool call, so a notice here lands in front of the user each time, and on a
+// failed ingest it came out BEFORE the real error and was shown in its place. A
+// password file with no gateway is a half-finished setup and is still reported.
 //
 // Configure with DESIRE_PATH_METRICS_PUSHGATEWAY=http://[user[:pass]@]host[:port].
 // The credential arrives at run time and is never written to the repo.
@@ -61,6 +73,7 @@ package metrics
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -79,6 +92,11 @@ const EnvVar = "DESIRE_PATH_METRICS_PUSHGATEWAY"
 // is not a secret. When this is set and readable it WINS over any inline
 // password; the inline form still works so existing configurations keep running.
 const EnvPasswordFile = "DESIRE_PATH_METRICS_PASSWORD_FILE"
+
+// EnvInstance overrides the instance grouping key. Set it when the host name is
+// not stable or not unique, or when one host pushes from more than one store: two
+// stores with the same instance replace each other's totals.
+const EnvInstance = "DESIRE_PATH_METRICS_INSTANCE"
 
 const (
 	jobSamples  = "desire_path"
@@ -212,20 +230,75 @@ func Push(job, body, gateway string, grouping map[string]string) (bool, string) 
 	return true, fmt.Sprintf("pushed job=%s (%d)", job, resp.StatusCode)
 }
 
+// Configured reports whether a gateway is set. When it is not, there is nothing
+// to push and no reason to compute the store totals.
+func Configured() bool {
+	return strings.TrimSpace(os.Getenv(EnvVar)) != ""
+}
+
+// Unconfigured says why nothing will be pushed when no gateway is set. The plain
+// unset state is worth saying only when verbose; half a configuration always is.
+func Unconfigured(w io.Writer, verbose bool) {
+	if strings.TrimSpace(os.Getenv(EnvPasswordFile)) != "" {
+		fmt.Fprintf(w, "metrics: %s is set but %s is not — nothing pushed\n", EnvPasswordFile, EnvVar)
+		return
+	}
+	if verbose {
+		fmt.Fprintf(w, "metrics: %s is unset — nothing pushed (set it to enable metrics)\n", EnvVar)
+	}
+}
+
+// hostname is replaced in tests.
+var hostname = os.Hostname
+
+// instance names the store these numbers describe. It refuses rather than guess:
+// a push with no instance would land in the shared group and overwrite another
+// host's numbers. The character set is limited because the value becomes a URL
+// path segment, where a slash would change the grouping key.
+func instance() (string, string) {
+	from := EnvInstance
+	v := strings.TrimSpace(os.Getenv(EnvInstance))
+	if v == "" {
+		from = "the host name"
+		h, err := hostname()
+		if err != nil {
+			return "", fmt.Sprintf("cannot read the host name (%v) — nothing pushed (set %s)", err, EnvInstance)
+		}
+		v = strings.TrimSpace(h)
+	}
+	if v == "" {
+		return "", fmt.Sprintf("the host name is empty — nothing pushed (set %s)", EnvInstance)
+	}
+	for _, c := range v {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._:-", c)
+		if !ok {
+			return "", fmt.Sprintf("%s %q may hold only letters, digits and . _ : - — nothing pushed (set %s)", from, v, EnvInstance)
+		}
+	}
+	return v, ""
+}
+
 // Report pushes one ingest's producer liveness and, on success, the store
-// totals. Never fatal; every outcome is printed to w.
-func Report(w *os.File, source string, totals []Sample, started time.Time, status int) {
+// totals. Never fatal; every outcome is printed to w. Call it only when
+// Configured.
+func Report(w io.Writer, source string, totals []Sample, started time.Time, status int) {
 	gateway := os.Getenv(EnvVar)
 	now := time.Now()
 
+	inst, why := instance()
+	if why != "" {
+		fmt.Fprintf(w, "metrics: %s\n", why)
+		return
+	}
+
 	// Unconditional: its whole job is to separate "did not run" from "ran and
-	// stored nothing". `source` is the GROUPING KEY, so each agent keeps its own
-	// liveness series instead of the four of them clobbering one another.
-	_, why := Push(jobProducer, Exposition([]Sample{
+	// stored nothing". `source` and `instance` are GROUPING KEYS, so each agent on
+	// each host keeps its own liveness series instead of clobbering the others.
+	_, why = Push(jobProducer, Exposition([]Sample{
 		{Name: "desire_path_producer_run_timestamp_seconds", Value: float64(now.UnixMilli()) / 1000},
 		{Name: "desire_path_producer_duration_seconds", Value: now.Sub(started).Seconds()},
 		{Name: "desire_path_producer_exit_status", Value: float64(status)},
-	}), gateway, map[string]string{"source": source})
+	}), gateway, map[string]string{"instance": inst, "source": source})
 	fmt.Fprintf(w, "metrics: %s\n", why)
 
 	if status != 0 {
@@ -233,8 +306,8 @@ func Report(w *os.File, source string, totals []Sample, started time.Time, statu
 			"(the producer group carries the failure)\n")
 		return
 	}
-	// The totals are GLOBAL (store.Stats is an unfiltered COUNT over `desires`),
-	// so they carry NO source label and NO grouping key: one group, one truth.
-	_, why = Push(jobSamples, Exposition(totals), gateway, nil)
+	// The totals cover this store's WHOLE `desires` table (store.Stats is an
+	// unfiltered COUNT), so they carry NO source: one group per store.
+	_, why = Push(jobSamples, Exposition(totals), gateway, map[string]string{"instance": inst})
 	fmt.Fprintf(w, "metrics: %s\n", why)
 }

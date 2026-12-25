@@ -8,6 +8,7 @@
 
 - [Installation & Quick Start](./getting-started.md)
 - [Configuration](./configuration.md)
+- [Metrics](./metrics.md)
 
 ---
 

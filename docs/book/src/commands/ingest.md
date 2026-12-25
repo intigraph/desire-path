@@ -11,6 +11,7 @@ Ingest tool call data from a source plugin
 | Flag | Default | Description |
 |------|---------|-------------|
 | --source | "" | Source plugin name (required) |
+| --verbose | false | Also say when [metrics](../metrics.md) are off because no gateway is set |
 
 ## Examples
 
