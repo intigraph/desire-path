@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.0](https://github.com/intigraph/desire-path/compare/v0.15.7...v0.16.0) (2026-12-25)
+
+
+### Features
+
+* **codex:** record every Codex tool call from PostToolUse ([169d1f6](https://github.com/intigraph/desire-path/commit/169d1f6d4b9cdc5c6fb54521dcf5702f708cb57d))
+* **codex:** record every Codex tool call from PostToolUse ([66bc380](https://github.com/intigraph/desire-path/commit/66bc3805885060eead5ce483c15e6774a3e53e2f))
+
 ## [0.15.7](https://github.com/intigraph/desire-path/compare/v0.15.6...v0.15.7) (2026-12-24)
 
 
