@@ -30,6 +30,7 @@
 - [dp ingest](./commands/ingest.md)
 - [dp init](./commands/init.md)
 - [dp migrate](./commands/migrate.md)
+- [dp prune](./commands/prune.md)
 - [dp drain](./commands/drain.md)
 - [dp list](./commands/list.md)
 - [dp paths](./commands/paths.md)

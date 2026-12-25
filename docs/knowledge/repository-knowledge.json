@@ -34,8 +34,8 @@
       "kind": "interface",
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
-      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules, the hook time limit and the hook spool; legacy JSON loading is handled separately.",
-      "source_sha256": "dc08a27ca6843598a01d0020cb75bb46a8256d500d5711204a29c4332f2476de",
+      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules, response retention, the hook time limit and the hook spool; legacy JSON loading is handled separately.",
+      "source_sha256": "66ae0b816c3f8259da9051cae6900c93173746af9a82346bccf0e1267888f468",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"
@@ -71,7 +71,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Keep dependencies minimal, use the standard testing package with table-driven cases, and use pure-Go SQLite to preserve builds without CGo.",
-      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
+      "source_sha256": "342312ff766bbe6af97df2d815145e10901b267ea4d442776d6d0026355463e1",
       "type": "DecisionRecord",
       "properties": {
         "status": "active",
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "4ab3c0e7ed90a43f2d58fc300fa36233de9353537a3cbffe1597f07686bc2871",
+      "source_sha256": "0c96619b3432d40375a29e4ab9529f11e9c47043e66e917d70c99a31bf8db142",
       "properties": {
         "startHereOrder": 2
       }
@@ -104,7 +104,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Use the source development instructions for package layout, source plugins, dependency policy and tests.",
-      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
+      "source_sha256": "342312ff766bbe6af97df2d815145e10901b267ea4d442776d6d0026355463e1",
       "properties": {
         "startHereOrder": 3
       }

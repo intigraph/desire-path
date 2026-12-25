@@ -49,7 +49,11 @@ exported. dp emits rows;
 the table a consumer loads them into is the consumer's.
 
 The gazetteer is the file 'dp legend-refresh' writes (DP_LEGEND_GAZETTEER);
-its age is not checked here.`,
+its age is not checked here.
+
+A finished export writes <db>.entity-use.json beside the database: the time
+and the last invocation it read up to. dp prune drops response text only
+from rows that mark covers, so run the export before the prune.`,
 	Example: `  dp entity-use --jobs <job-record-dir>
   dp entity-use --jobs <job-record-dir> --kinds gazetteer --json`,
 	SilenceUsage: true,
@@ -132,6 +136,18 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("entity-use reads a local database; it does not run against a remote store")
 	}
 
+	// The export mark is taken before the scan: every row recorded before
+	// this moment, up to this rowid, is read below.
+	started := time.Now().UTC()
+	maxRowID, err := local.MaxInvocationRowID(cmd.Context())
+	if err != nil {
+		return err
+	}
+	mark := exportMark{Until: started, MaxRowID: maxRowID}
+	if !until.IsZero() && until.Before(started) {
+		mark.Until = until.UTC()
+	}
+
 	var reads, unjoined, joined int
 	sessions := map[string]bool{}
 	counter := entityuse.NewCounter()
@@ -198,5 +214,9 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "entity-use: %d Quipu reads with a stored response; %d joined to %d jobs, %d unjoined; %d rows (%d gazetteer, %d item) over %d jobs and %d seeds\n",
 		reads, joined, len(sessions), unjoined, len(rows), gz, it, len(jobsWithRows), len(seeds))
+	// Only a finished export moves the mark that lets dp prune drop text.
+	if err := advanceExportMark(dbPath, mark); err != nil {
+		return fmt.Errorf("export done, but dp prune will not see it: %w", err)
+	}
 	return nil
 }
