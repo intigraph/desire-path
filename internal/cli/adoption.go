@@ -11,6 +11,7 @@ import (
 
 	"github.com/scbrown/desire-path/internal/adoption"
 	"github.com/scbrown/desire-path/internal/signpost"
+	"github.com/scbrown/desire-path/internal/source"
 	"github.com/spf13/cobra"
 )
 
@@ -63,7 +64,44 @@ func openAdoption(ctx context.Context) (*adoption.Store, error) {
 	return s, nil
 }
 
-func runAdoptionHook(cmd *cobra.Command, _ []string) (result error) {
+// codexHookInputLimit bounds a PostToolUse payload read whole: the tool's
+// response arrives inside it and is recorded as the harness delivered it.
+const codexHookInputLimit = 64 << 20
+
+// adoptionInputLimit is the collector's own bound, kept as it was.
+const adoptionInputLimit = (1 << 20) + 1
+
+// runAdoptionHook is also where a Codex tool call is recorded. Codex already
+// runs `dp adoption-hook --phase post` on PostToolUse for every tool, so
+// recording here needs no new hook line, and a new line is what would put a
+// hook-trust question in front of every Codex pane. Claude Code calls are
+// recorded by their own ingest hook and are not recorded here.
+func runAdoptionHook(cmd *cobra.Command, args []string) error {
+	if adoptionPhase != "post" {
+		return observeAdoption(cmd, func() ([]byte, error) {
+			return io.ReadAll(io.LimitReader(os.Stdin, adoptionInputLimit))
+		})
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, codexHookInputLimit))
+	collectorInput := func() ([]byte, error) {
+		if len(raw) > adoptionInputLimit {
+			return raw[:adoptionInputLimit], readErr
+		}
+		return raw, readErr
+	}
+	if readErr != nil || !source.IsCodexToolUse(raw) {
+		return observeAdoption(cmd, collectorInput)
+	}
+	recordCodexToolUse(os.Stderr, raw)
+	// Fail open for Codex: a collector problem is reported, never an exit
+	// status that could hold the turn.
+	if err := observeAdoption(cmd, collectorInput); err != nil {
+		fmt.Fprintf(os.Stderr, "dp: adoption observation: %v\n", err)
+	}
+	return nil
+}
+
+func observeAdoption(cmd *cobra.Command, input func() ([]byte, error)) (result error) {
 	defer func() {
 		if result != nil && os.Getenv("DP_SIGNPOST_ADOPTION_DIR") != "" {
 			if adoption.MarkGap(os.Getenv("DP_SIGNPOST_ADOPTION_DIR")) != nil {
@@ -84,7 +122,7 @@ func runAdoptionHook(cmd *cobra.Command, _ []string) (result error) {
 		return errors.New("adoption observer unavailable; coverage is unknown")
 	}
 	defer s.Close()
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, (1<<20)+1))
+	raw, err := input()
 	if err != nil {
 		_ = s.Invalid(ctx, "")
 		return errors.New("adoption input unavailable; coverage is unknown")

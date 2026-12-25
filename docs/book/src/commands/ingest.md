@@ -39,6 +39,39 @@ This command is useful for bulk imports, integrating with custom AI tools, or pr
 
 Plugins are discovered from the `source/` package. To add a new source, implement the Source interface and register it in the plugin registry.
 
+## Codex tool calls
+
+Codex has no `PostToolUseFailure` event: `PostToolUse` fires once for every
+completed call, failed or not. dp records each one as an invocation with the
+real tool name (`Bash`, `apply_patch`, `mcp__<server>__<tool>`), the session as
+`instance_id`, `turn_id`, `tool_use_id`, the rollout as `transcript_path`, and
+the `tool_response` Codex delivered. Calls made from inside Codex's code tool
+arrive under the inner tool's name, so a Quipu MCP call is recognisable as
+`mcp__…__quipu_…` and a shell call by `command_argv0`.
+
+A failed call is an invocation with `is_error` and a desire. The outcome comes
+from the payload when it carries one (an `error` field, an MCP result's
+`isError`, the `Exit code: N` header apply_patch output starts with). A shell
+call's response is only its output, so its exit code is read from the call's
+`item_completed` record in the rollout, which Codex writes while the hook runs;
+dp waits up to one second for it. `outcome_source` in metadata says which was
+used, and `unknown` means the record did not appear in time (not a failure).
+
+The recording command is `dp adoption-hook --phase post`, the line dp's hook
+bundle already registers on Codex's `PostToolUse` for every tool, and the line
+`dp init --source codex` installs. Upgrading dp therefore adds no hook line, and
+Codex asks no new hook-trust question. Claude Code payloads reaching the same
+command are left to their own ingest hook. `dp ingest --source codex` also
+accepts a `PostToolUse` payload.
+
+A Codex hook fails open: any dp error, a panic, or the time limit
+(`DP_CODEX_HOOK_BUDGET`, default `3s`, which bounds a locked store) is reported
+on stderr and the hook exits 0 with nothing on stdout, so the turn goes on.
+
+Responses of mail, calendar, drive, docs, browser and computer-use tools are not
+stored (`tool_response_withheld`); the call, its outcome and its input are, and
+an MCP error message from such a tool is replaced by a generic one.
+
 ## Codex Stop hooks
 
 Configure a native Codex Stop hook with `dp init --source codex`, or install the
@@ -52,8 +85,8 @@ printf '%s' '{"hook_event_name":"Stop","session_id":"example-session","cwd":"/pr
 ```
 
 This records one `agent_turn` invocation with the session as `instance_id` and
-`turn_id` in metadata. Stop requires a nonempty string session ID. Other hook
-events are refused. Assistant prose and transcript contents are not recorded by
+`turn_id` in metadata. Stop requires a nonempty string session ID. Hook events
+other than PostToolUse and Stop are refused. Assistant prose and transcript contents are not recorded by
 this adapter. Existing notify payloads with `type: agent-turn-complete` and
 `thread-id` still parse, but new installations use Stop because notify delivers
 its entire payload through argv. Only the exact old dp notify command is retired;

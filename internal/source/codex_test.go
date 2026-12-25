@@ -22,8 +22,8 @@ func TestCodexDescription(t *testing.T) {
 	if got == "" {
 		t.Error("Description() should not be empty")
 	}
-	if got != "OpenAI Codex CLI Stop hook, legacy notify and exec events" {
-		t.Errorf("Description() = %q, want %q", got, "OpenAI Codex CLI Stop hook, legacy notify and exec events")
+	if got != "OpenAI Codex CLI PostToolUse and Stop hooks, legacy notify and exec events" {
+		t.Errorf("Description() = %q, want %q", got, "OpenAI Codex CLI PostToolUse and Stop hooks, legacy notify and exec events")
 	}
 }
 

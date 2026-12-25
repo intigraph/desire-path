@@ -27,15 +27,16 @@ func (c *codexCLI) Name() string { return "codex" }
 
 // Description returns a short human-readable description of this source.
 func (c *codexCLI) Description() string {
-	return "OpenAI Codex CLI Stop hook, legacy notify and exec events"
+	return "OpenAI Codex CLI PostToolUse and Stop hooks, legacy notify and exec events"
 }
 
 // Extract parses Codex CLI JSON and maps fields to the universal Fields struct.
-// It handles three formats:
+// It handles four formats:
 //
-//  1. Native Stop hook: {"hook_event_name":"Stop","session_id":"...","turn_id":"..."}
-//  2. Notify hook payload: {"type":"agent-turn-complete","thread-id":"...","cwd":"..."}
-//  3. Item event from codex exec --json: {"type":"item.completed","item":{"type":"command_execution",...}}
+//  1. Native PostToolUse hook: one completed tool call with its real name
+//  2. Native Stop hook: {"hook_event_name":"Stop","session_id":"...","turn_id":"..."}
+//  3. Notify hook payload: {"type":"agent-turn-complete","thread-id":"...","cwd":"..."}
+//  4. Item event from codex exec --json: {"type":"item.completed","item":{"type":"command_execution",...}}
 //
 // For notify payloads, ToolName is set to "agent_turn" (a synthetic tool name).
 // For item events, ToolName is set to the item's type (e.g., "command_execution").
@@ -48,10 +49,14 @@ func (c *codexCLI) Extract(raw []byte) (*Fields, error) {
 	// Native hooks deliver JSON on stdin, without notify's argv size limit.
 	if hook, ok := m["hook_event_name"]; ok {
 		var event string
-		if err := json.Unmarshal(hook, &event); err != nil || event != "Stop" {
-			return nil, fmt.Errorf("codex: unsupported hook_event_name (expected Stop)")
+		_ = json.Unmarshal(hook, &event)
+		switch event {
+		case "Stop":
+			return c.extractStop(m)
+		case "PostToolUse":
+			return extractCodexToolUse(m)
 		}
-		return c.extractStop(m)
+		return nil, fmt.Errorf("codex: unsupported hook_event_name (expected PostToolUse or Stop)")
 	}
 
 	// Detect format by "type" field.
@@ -219,7 +224,8 @@ const dpCodexNotifyCommand = `printf '%s' "$1" | dp ingest --source codex`
 // dpCodexNotifyScript retains the old complete argv, including its boundaries.
 var dpCodexNotifyScript = []string{"bash", "-c", dpCodexNotifyCommand, "--"}
 
-// Install configures the native Codex Stop stdin hook in ~/.codex/config.toml.
+// Install configures the native Codex PostToolUse and Stop stdin hooks in
+// ~/.codex/config.toml.
 // Only the exact legacy dp notify argv is retired; foreign configuration stays.
 func (c *codexCLI) Install(opts InstallOpts) error {
 	configPath := opts.SettingsPath
@@ -252,7 +258,31 @@ func (c *codexCLI) IsInstalled(configDir string) (bool, error) {
 		return false, err
 	}
 
-	return codexStopInstalled(config) && !legacyCodexNotify(config["notify"]), nil
+	return codexStopInstalled(config) && codexToolUseInstalled(config) && !legacyCodexNotify(config["notify"]), nil
+}
+
+// dpCodexToolUseCommand records every Codex tool call. It is the command dp's
+// hook bundle already registers on Codex's PostToolUse, so a host provisioned
+// either way carries the same, already-trusted hook line.
+const dpCodexToolUseCommand = "dp adoption-hook --phase post"
+
+func codexToolUseInstalled(config map[string]interface{}) bool {
+	hooks, _ := config["hooks"].(map[string]interface{})
+	groups, _ := hooks["PostToolUse"].([]interface{})
+	for _, raw := range groups {
+		group, _ := raw.(map[string]interface{})
+		if group["matcher"] != ".*" {
+			continue
+		}
+		commands, _ := group["hooks"].([]interface{})
+		for _, raw := range commands {
+			command, _ := raw.(map[string]interface{})
+			if command["type"] == "command" && command["command"] == dpCodexToolUseCommand {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // legacyCodexNotify recognizes only the exact argv previously installed by dp.
@@ -306,7 +336,15 @@ func installCodexStop(configPath string) error {
 	if !ok && hooks["Stop"] != nil {
 		return fmt.Errorf("codex: hooks.Stop must be an array")
 	}
+	post, ok := hooks["PostToolUse"].([]interface{})
+	if !ok && hooks["PostToolUse"] != nil {
+		return fmt.Errorf("codex: hooks.PostToolUse must be an array")
+	}
 	changed := false
+	if !codexToolUseInstalled(config) {
+		hooks["PostToolUse"] = append(post, map[string]interface{}{"matcher": ".*", "hooks": []interface{}{map[string]interface{}{"type": "command", "command": dpCodexToolUseCommand}}})
+		changed = true
+	}
 	if !codexStopInstalled(config) {
 		hooks["Stop"] = append(groups, map[string]interface{}{"hooks": []interface{}{map[string]interface{}{"type": "command", "command": "dp ingest --source codex"}}})
 		changed = true

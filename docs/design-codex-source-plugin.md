@@ -20,7 +20,11 @@ Stop maps `session_id` to the invocation's instance ID, carries `cwd` and
 read `transcript_path` or retain assistant-message prose. Legacy notify JSON and
 `codex exec` item events remain accepted for existing integrations. Stop payloads
 must identify the session; unknown hook events and incorrectly typed identity
-fields are refused. `event_type` metadata distinguishes Stop from legacy notify.
+fields are refused (PostToolUse is accepted, see below). `event_type` metadata distinguishes Stop from legacy notify.
+
+Tool calls are recorded from `PostToolUse` through `dp adoption-hook --phase
+post`, the line the bundle already carries for Codex; see the `dp ingest` book
+page ("Codex tool calls"). Stop still records one `agent_turn` row per turn.
 
 On managed hosts, update the registered bundle from the released installer and
 let normal provisioning regenerate Codex settings. Updating the dp executable
