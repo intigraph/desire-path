@@ -171,8 +171,8 @@ func TestSetInvalidStoreMode(t *testing.T) {
 
 func TestValidKeys(t *testing.T) {
 	keys := ValidKeys()
-	if len(keys) != 12 {
-		t.Fatalf("expected 12 keys, got %d", len(keys))
+	if len(keys) != 13 {
+		t.Fatalf("expected 13 keys, got %d", len(keys))
 	}
 	// Verify sorted order.
 	for i := 1; i < len(keys); i++ {
@@ -440,5 +440,35 @@ func TestNoStoreKeys(t *testing.T) {
 	}
 	if c.NoStoreRule().Match("claude-code", "mcp__claude_ai_Gmail__get_thread") != "" {
 		t.Error("defaults applied though off")
+	}
+}
+
+func TestResponseRetentionDays(t *testing.T) {
+	var c Config
+	if got, _ := c.Get("response_retention_days"); got != "" || c.ResponseRetentionDays != 0 {
+		t.Fatalf("default = %q, %d; retention must be off by default", got, c.ResponseRetentionDays)
+	}
+	if err := c.Set("response_retention_days", "30"); err != nil || c.ResponseRetentionDays != 30 {
+		t.Fatalf("set 30: %v, %d", err, c.ResponseRetentionDays)
+	}
+	if got, _ := c.Get("response_retention_days"); got != "30" {
+		t.Errorf("get = %q", got)
+	}
+	for _, bad := range []string{"-1", "30d", "abc"} {
+		if err := c.Set("response_retention_days", bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := c.Set("response_retention_days", ""); err != nil || c.ResponseRetentionDays != 0 {
+		t.Errorf("clear: %v, %d", err, c.ResponseRetentionDays)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	c.ResponseRetentionDays = 14
+	if err := c.SaveTo(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadFrom(path)
+	if err != nil || loaded.ResponseRetentionDays != 14 {
+		t.Errorf("round trip: %v, %+v", err, loaded)
 	}
 }

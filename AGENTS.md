@@ -233,7 +233,7 @@ The `default_format` config key can set JSON as default output; the `--json` fla
 
 ### Configuration
 
-`dp config` manages settings in `~/.dp/config.toml` via the `internal/config` package. Valid keys: `db_path`, `default_source`, `known_tools`, `default_format`. The root command's `PersistentPreRun` loads config and applies defaults for `--db` and `--json` flags.
+`dp config` manages settings in `~/.dp/config.toml` via the `internal/config` package. Valid keys include `db_path`, `default_source`, `known_tools`, `default_format`, `no_store`, `no_store_defaults` and `response_retention_days`. The root command's `PersistentPreRun` loads config and applies defaults for `--db` and `--json` flags.
 
 ## Source Plugins
 
@@ -322,6 +322,17 @@ Cross-platform releases are configured via `.goreleaser.yml` (linux, darwin, win
 `TestPrimeGeneratedCopiesCurrent` enforces equality in the existing unit-test CI.
 Prime uses a separate read-only bounded path: local file metadata, or one remote
 statistics GET. It must never initialize SQLite, migrate config, or install hooks.
+
+### Response retention
+
+`dp prune` (`internal/cli/prune.go`, `store.PruneResponses`) drops response
+text (`store.ResponseKeys`) from invocations' and desires' metadata older than
+`response_retention_days` (0, the default, keeps it), leaving `<key>_bytes`
+and `response_pruned`. It uses existing columns only: no migration. It never
+runs in a hook. When `[entity_use]` is enabled it requires the export mark
+`<db>.entity-use.json`, which a finished `dp entity-use` writes, to reach the
+cutoff, and leaves invocations past the mark's rowid alone. `--vacuum` is
+separate and explicit.
 
 ### Signpost event retention
 

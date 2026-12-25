@@ -61,6 +61,9 @@ func TestEntityUseCmdEmitsIdsAndCountsOnly(t *testing.T) {
 	if err := run(); err == nil || !strings.Contains(err.Error(), "entity-use is off") {
 		t.Fatalf("entity-use with no config: %v", err)
 	}
+	if _, ok, _ := readExportMark(dbFile); ok {
+		t.Fatal("an export that did not run wrote the export mark")
+	}
 	if err := os.WriteFile(configPath, []byte(`[entity_use]
 enabled = true
 task_prefixes = ["job-"]
@@ -105,5 +108,13 @@ sessions = "usage.sessions[].id"
 	}
 	if !strings.Contains(stderr.String(), "4 joined to 3 jobs, 2 unjoined") {
 		t.Errorf("summary: %s", stderr.String())
+	}
+	// The finished export marks how far it read, for dp prune.
+	mark, ok, err := readExportMark(dbFile)
+	if err != nil || !ok {
+		t.Fatalf("export mark: %v, %v", ok, err)
+	}
+	if mark.MaxRowID != 8 || time.Since(mark.Until) > time.Minute {
+		t.Errorf("export mark = %+v, want rowid 8 and about now", mark)
 	}
 }

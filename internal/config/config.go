@@ -39,6 +39,9 @@ type Config struct {
 	// NoStoreDefaults is "off" to drop the built-in no-store patterns; empty
 	// or "on" keeps them.
 	NoStoreDefaults string `toml:"no_store_defaults,omitempty" json:"no_store_defaults,omitempty"`
+	// ResponseRetentionDays is how many days dp prune keeps invocations'
+	// response text. 0 (the default) keeps it for good.
+	ResponseRetentionDays int `toml:"response_retention_days,omitempty" json:"response_retention_days,omitempty"`
 	// EntityUse is the [entity_use] table. It is edited in config.toml, not
 	// through dp config set.
 	EntityUse *EntityUse `toml:"entity_use,omitempty" json:"entity_use,omitempty"`
@@ -106,23 +109,24 @@ func (c *Config) EffectiveTurnLengthThreshold() int {
 
 // validKeys lists the allowed configuration keys.
 var validKeys = map[string]bool{
-	"auto_correct":          true,
-	"db_path":               true,
-	"default_source":        true,
-	"known_tools":           true,
-	"track_tools":           true,
-	"default_format":        true,
-	"store_mode":            true,
-	"remote_url":            true,
-	"turn_length_threshold": true,
-	"hook_time_limit":       true,
-	"no_store":              true,
-	"no_store_defaults":     true,
+	"auto_correct":            true,
+	"db_path":                 true,
+	"default_source":          true,
+	"known_tools":             true,
+	"track_tools":             true,
+	"default_format":          true,
+	"store_mode":              true,
+	"remote_url":              true,
+	"turn_length_threshold":   true,
+	"hook_time_limit":         true,
+	"no_store":                true,
+	"no_store_defaults":       true,
+	"response_retention_days": true,
 }
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "response_retention_days", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -279,6 +283,11 @@ func (c *Config) Get(key string) (string, error) {
 		return string(b), nil
 	case "no_store_defaults":
 		return c.NoStoreDefaults, nil
+	case "response_retention_days":
+		if c.ResponseRetentionDays == 0 {
+			return "", nil
+		}
+		return strconv.Itoa(c.ResponseRetentionDays), nil
 	case "turn_length_threshold":
 		if c.TurnLengthThreshold == 0 {
 			return "", nil
@@ -372,6 +381,16 @@ func (c *Config) Set(key, value string) error {
 			return fmt.Errorf("no_store_defaults must be \"on\" or \"off\", got %q", value)
 		}
 		c.NoStoreDefaults = value
+	case "response_retention_days":
+		if value == "" {
+			c.ResponseRetentionDays = 0
+			break
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return fmt.Errorf("response_retention_days must be a whole number of days, 0 to keep responses for good, got %q", value)
+		}
+		c.ResponseRetentionDays = n
 	case "turn_length_threshold":
 		if value == "" {
 			c.TurnLengthThreshold = 0
