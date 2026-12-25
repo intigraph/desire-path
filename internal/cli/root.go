@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"github.com/scbrown/desire-path/internal/ingest"
+	"github.com/scbrown/desire-path/internal/readuse"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -67,6 +69,11 @@ machine-readable output.`,
 		}
 		if cfg.RemoteURL != "" && remoteURL == "" {
 			remoteURL = cfg.RemoteURL
+		}
+		// A bad [entity_use] table leaves the neutral classifier in place;
+		// dp entity-use reports the error itself.
+		if c, err := readuse.New(cfg.EntityUse); err == nil {
+			ingest.SetReadUse(c)
 		}
 	},
 }

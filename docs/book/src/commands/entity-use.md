@@ -14,8 +14,8 @@ dp entity-use [--jobs <dir>] [--gazetteer <file>] [--kinds gazetteer,item] [--un
 |------|---------|-------------|
 | `--jobs` | none | Directory of job records (one JSON file per job) for the session join |
 | `--gazetteer` | the legend gazetteer | Gazetteer file written by `dp legend-refresh` |
-| `--kinds` | `gazetteer,item` | Extractors to run |
-| `--until` | none | Only rows recorded before this RFC 3339 time |
+| `--kinds` | `gazetteer`, plus `item` when `item_pattern` is set | Extractors to run |
+| `--until` | none | Only rows recorded before this RFC 3339 time (compared as times) |
 | `--json` | off | One JSON object per row instead of TSV |
 
 ## Output
@@ -37,24 +37,71 @@ and the rows by kind. No response text, input or title is ever printed.
 
 ## Details
 
+The export is off by default. It runs only when the `[entity_use]` table of
+the config file sets `enabled = true` (see [Configuration](#configuration)).
+dp emits rows; the table a consumer loads them into, and its schema, belong
+to the consumer.
+
 The command reads successful Quipu reads that have a stored `tool_response`.
-A Quipu read is a non-writing Quipu MCP tool, or a shell call whose
-`command_argv0` includes `sd`, `st-context`, `cy` or `curl`.
+A read is decided by the same classifier `dp ingest` uses to keep a read's
+input: a tool whose name matches a `read_tools` glob and no `write_tools`
+glob, or a shell call whose `command_argv0` includes one of `read_programs`.
 
 Two extractors run over each response text:
 
 - **gazetteer**: the labels of governed Quipu classes, matched as the
   [entity legend](./legend.md) matches them. A label that names several
   entities yields a row for each.
-- **item**: work-item ids by the rule
-  `(?<![\w/.-])(aegis-[a-z0-9]{2,6}(?:\.\d+)*)(?![\w-])`, the same rule the
-  transcript-side entity-use table uses, so both name items alike.
+- **item**: work-item ids matching `item_pattern`. A match that follows a
+  word character, `/`, `.` or `-`, or that is followed by a word character or
+  `-`, is not an id.
 
-A row joins to its job through the `shanty_agent` and `shanty_task` it was
-recorded with (see [dp ingest](./ingest.md)). Rows recorded before those
-fields existed join through `--jobs`, by the session ids in each record's
-`usage.sessions[].id`. A row that joins to no job is counted and skipped.
+A row joins to its job through the `job_agent` and `job_task` it was recorded
+with (see [dp ingest](./ingest.md)); the seed is the task with the first
+matching `task_prefixes` entry removed. Rows recorded before those fields
+existed join through `--jobs`, by the session ids in each job record. The job
+records are only read. A row that joins to no job is counted and skipped.
 
 The database is opened read-only and read in pages of 500 rows, one short query
 each, so a hook writing at the same time is not held up. The command does not
 run against a remote store.
+
+## Configuration
+
+Every name that belongs to another tool is configuration. Edit the table in
+`~/.dp/config.toml` directly (`dp config set` does not cover it):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `enabled` | `false` | Turn on `dp entity-use` |
+| `agent_env` | `DP_AGENT` | Variable naming the job, recorded as `job_agent` |
+| `task_env` | `DP_TASK` | Variable naming the task, recorded as `job_task` |
+| `task_prefixes` | none | Prefixes removed from a task to give its seed |
+| `item_pattern` | none (item extractor off) | Work-item id regular expression |
+| `read_tools` | none | Case-insensitive globs of read tool names |
+| `write_tools` | none | Globs that exclude a matching tool (writes) |
+| `read_programs` | none | Shell programs whose calls are reads |
+| `job_record.job_id` | `job_id` | Path of the job id in a job record |
+| `job_record.seed` | `seed` | Path of the work item |
+| `job_record.attempt` | `attempt` | Path of the attempt |
+| `job_record.sessions` | `sessions[]` | Path of the session ids; `[]` iterates an array |
+
+An example:
+
+```toml
+[entity_use]
+enabled = true
+agent_env = "MY_AGENT"
+task_env = "MY_TASK"
+task_prefixes = ["task-"]
+item_pattern = 'proj-[a-z0-9]{2,6}(?:\.[0-9]+)*'
+read_tools = ["mcp__*quipu*"]
+write_tools = ["*import*", "*episode*", "*share*", "*knot*", "*retract*"]
+read_programs = ["curl"]
+
+[entity_use.job_record]
+job_id = "name"
+seed = "item"
+attempt = "attempt"
+sessions = "usage.sessions[].id"
+```

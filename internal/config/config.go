@@ -37,11 +37,51 @@ type Config struct {
 	// NoStoreDefaults is "off" to drop the built-in no-store patterns; empty
 	// or "on" keeps them.
 	NoStoreDefaults string `toml:"no_store_defaults,omitempty" json:"no_store_defaults,omitempty"`
+	// EntityUse is the [entity_use] table. It is edited in config.toml, not
+	// through dp config set.
+	EntityUse *EntityUse `toml:"entity_use,omitempty" json:"entity_use,omitempty"`
 }
 
 // NoStoreRule returns the no-store rule this configuration describes.
 func (c *Config) NoStoreRule() redact.NoStore {
 	return redact.NewNoStore(c.NoStoreDefaults != "off", c.NoStore)
+}
+
+// EntityUse configures job attribution, Quipu read-input capture and the
+// dp entity-use export. Every value that names another tool's shapes lives
+// here, so dp carries none of them. An empty field takes the neutral default
+// documented on it.
+type EntityUse struct {
+	// Enabled turns on dp entity-use. Off by default.
+	Enabled bool `toml:"enabled,omitempty" json:"enabled,omitempty"`
+	// AgentEnv and TaskEnv name the environment variables that carry the
+	// job's agent and task to the hook process. Default DP_AGENT, DP_TASK.
+	AgentEnv string `toml:"agent_env,omitempty" json:"agent_env,omitempty"`
+	TaskEnv  string `toml:"task_env,omitempty" json:"task_env,omitempty"`
+	// TaskPrefixes are stripped from a task to give its work item. Default none.
+	TaskPrefixes []string `toml:"task_prefixes,omitempty" json:"task_prefixes,omitempty"`
+	// ItemPattern is the work-item id regular expression. Default none: the
+	// item extractor is off.
+	ItemPattern string `toml:"item_pattern,omitempty" json:"item_pattern,omitempty"`
+	// ReadTools and WriteTools are case-insensitive glob patterns over tool
+	// names. A read is a tool matching a ReadTools pattern and no WriteTools
+	// pattern. Default none: no tool is a read.
+	ReadTools  []string `toml:"read_tools,omitempty" json:"read_tools,omitempty"`
+	WriteTools []string `toml:"write_tools,omitempty" json:"write_tools,omitempty"`
+	// ReadPrograms are shell programs (command_argv0) whose calls are reads.
+	// Default none.
+	ReadPrograms []string `toml:"read_programs,omitempty" json:"read_programs,omitempty"`
+	// JobRecord gives the field paths of a job record for --jobs.
+	JobRecord JobRecordFields `toml:"job_record,omitempty" json:"job_record,omitempty"`
+}
+
+// JobRecordFields are dotted paths into a job record; a segment ending in []
+// iterates an array. Defaults: job_id, seed, attempt, sessions[].
+type JobRecordFields struct {
+	JobID    string `toml:"job_id,omitempty" json:"job_id,omitempty"`
+	Seed     string `toml:"seed,omitempty" json:"seed,omitempty"`
+	Attempt  string `toml:"attempt,omitempty" json:"attempt,omitempty"`
+	Sessions string `toml:"sessions,omitempty" json:"sessions,omitempty"`
 }
 
 // EffectiveTurnLengthThreshold returns the configured threshold, or the default.

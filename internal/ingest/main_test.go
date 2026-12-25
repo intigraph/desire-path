@@ -18,7 +18,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	// A test run inside an agent job inherits that job's attribution.
-	for _, key := range []string{"SHANTY_AGENT", "SHANTY_TASK"} {
+	for _, key := range []string{"DP_AGENT", "DP_TASK", "JOB_AGENT", "JOB_TASK"} {
 		os.Unsetenv(key)
 	}
 	code := m.Run()

@@ -41,23 +41,28 @@ Plugins are discovered from the `source/` package. To add a new source, implemen
 
 ## Job attribution and Quipu read inputs
 
-Every row records, in `metadata`, the `shanty_agent` and `shanty_task` values
-of the hook process environment when they are set (a job's name and its task).
-A hook runs as a child of the agent, so it inherits them; a value over 200
-bytes is dropped. Rows from sessions outside a job carry neither.
+Every row records, in `metadata`, `job_agent` and `job_task`: the values of
+the hook process's agent and task environment variables, when they are set.
+The variable names are `agent_env` and `task_env` in the `[entity_use]` table
+of the config file (default `DP_AGENT` and `DP_TASK`). A hook runs as a child
+of the agent, so it inherits them; a value over 200 bytes is dropped.
 
 dp drops tool inputs, with one exception: the input of a Quipu read is kept as
 `tool_input` in `metadata`, beside the stored `tool_response`, so the read's
-target (the item shown, the query asked, the URL fetched) is not lost. A Quipu
-read is a Quipu MCP tool (`mcp__…` with `quipu` in its name) or a shell call
-whose `command_argv0` includes `sd`, `st-context`, `cy` or `curl`. Before it is
-stored, credential values in the input are replaced with `<redacted>`:
-authorization, cookie, token and key headers, `curl -u`/`--user`, secret query
-or form parameters, and JSON keys whose name says token, password, secret, key,
-cookie or credential. An input over 64 KiB is recorded as
-`tool_input_omitted: "oversize"`. Like the response, the input stays in the
-local store; ingest sends it nowhere. `dp entity-use` derives ids and counts
-from these rows.
+target (the item shown, the query asked, the URL fetched) is not lost. What a
+read is comes from the same `[entity_use]` table that `dp entity-use` uses:
+a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
+shell call whose `command_argv0` includes one of `read_programs`. With none
+configured (the default), no input is kept. See
+[dp entity-use](./entity-use.md#configuration).
+
+Before it is stored, credential values in the input are replaced with
+`<redacted>`: `Authorization`, `Cookie`, `PRIVATE-TOKEN` and other token or key
+headers; curl's `-u`/`--user`, `-b`/`--cookie` and `--oauth2-bearer`; secret
+query or form parameters, bare or quoted (`-d 'password=…'`); and JSON keys
+whose name says token, password, secret, key, cookie or credential. An input
+over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the
+response, the input stays in the local store; ingest sends it nowhere.
 
 ## Codex tool calls
 

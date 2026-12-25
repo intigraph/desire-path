@@ -97,6 +97,7 @@ func TestNoStoreIsConfigurable(t *testing.T) {
 }
 
 func TestRedactionCoversStoredResponseAndInput(t *testing.T) {
+	useTestReads(t)
 	s := newTestStore(t)
 	// A Quipu read keeps its input (readEvidence) and its response.
 	raw := `{"tool_name":"mcp__quipu__quipu_query","session_id":"s1",` +
