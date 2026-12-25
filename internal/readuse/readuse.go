@@ -158,17 +158,27 @@ func matchAny(patterns []string, name string) bool {
 // A shell call is a read when its parsed programs (command_argv0) include a
 // read program, its command, read from input (the tool_input, with a
 // "command" or "cmd" field), parses, contains no indirect part, and every
-// call in it is a read call of a read program. Any other call beside a read
-// (git log && tool show x, tool show x | head, bash script.sh, eval, sh -c)
-// makes the whole command not a read, and so does an indirect part: a heredoc
-// or here-string, a command or process substitution, a function, a
-// declaration (export, local), a test or arithmetic command, or time.
+// call in it is a read call of a read program, or a pure output filter in a
+// later stage of a pipeline (tool show x | jq .y | head). Any other call
+// beside a read (git log && tool show x, tool show x | tee f, bash script.sh,
+// eval, sh -c) makes the whole command not a read, and so does an indirect
+// part: a heredoc or here-string, a command or process substitution, a
+// function, a declaration (export, local), a test or arithmetic command, or
+// time.
+//
+//   - a pure output filter is a call, after the first stage of a | pipeline,
+//     of head, tail, jq, wc, sort, uniq, cut, tr, grep, egrep, rg or column,
+//     named bare (no path), with no redirect, no assignment and no file
+//     operand, whose every flag is in that filter's list (see filters). So
+//     jq --rawfile, jq -f, sort -o, grep -r, grep -f and tail -f are not
+//     filters, and neither is a filter in the first stage or after && or ;.
 //
 //   - a program's call is a read when its leading words, after its flags and
 //     their values are skipped, match a read_commands entry ("tool show"
 //     matches tool --db x show y). Every flag must be listed for the program
 //     in flags or value_flags; an unknown flag, whose value could shift the
 //     subcommand, makes the call not a read;
+//
 //   - a curl call is a read when "curl" is a read_commands entry and every
 //     flag in it is known to dp, it uploads nothing (-T, --upload-file), and
 //     either it sends GET or HEAD (-X/--request GET or HEAD, -I, -G, or no
@@ -190,8 +200,12 @@ func (c *Classifier) IsRead(toolName string, argv0 []string, input json.RawMessa
 		return false
 	}
 	read := false
-	for _, words := range calls {
+	for _, call := range calls {
+		words := call.words
 		if len(words) == 0 {
+			continue
+		}
+		if call.filter && pureFilter(words) {
 			continue
 		}
 		if !c.isProgram(path.Base(words[0])) || !c.isReadCall(words) {
@@ -450,11 +464,19 @@ func urlPath(u string) string {
 	return strings.ToLower(u)
 }
 
+// shellCall is one simple command: its words, and whether it may be a pure
+// output filter: a bare call in a later stage of a | pipeline, with no
+// redirect, assignment, negation or background.
+type shellCall struct {
+	words  []string
+	filter bool
+}
+
 // shellCalls parses a shell tool input into the words of each simple
 // command. A word with an expansion keeps the expansion as written ($X). It
 // returns false when the command does not parse or has an indirect part,
 // whose effect dp cannot see from the words of its calls.
-func shellCalls(input json.RawMessage) ([][]string, bool) {
+func shellCalls(input json.RawMessage) ([]shellCall, bool) {
 	var in struct {
 		Command string `json:"command"`
 		Cmd     string `json:"cmd"`
@@ -473,17 +495,30 @@ func shellCalls(input json.RawMessage) ([][]string, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var calls [][]string
+	var calls []shellCall
+	laterStage := map[*syntax.Stmt]bool{}
+	filterCall := map[*syntax.CallExpr]bool{}
 	indirect := false
 	syntax.Walk(f, func(node syntax.Node) bool {
 		switch x := node.(type) {
+		case *syntax.BinaryCmd:
+			if x.Op == syntax.Pipe {
+				for _, s := range pipeStages(x)[1:] {
+					laterStage[s] = true
+				}
+			}
+		case *syntax.Stmt:
+			if call, ok := x.Cmd.(*syntax.CallExpr); ok && laterStage[x] &&
+				len(x.Redirs) == 0 && !x.Negated && !x.Background && !x.Coprocess && len(call.Assigns) == 0 {
+				filterCall[call] = true
+			}
 		case *syntax.CallExpr:
 			if len(x.Args) > 0 {
 				words := make([]string, len(x.Args))
 				for i, w := range x.Args {
 					words[i] = wordText(w)
 				}
-				calls = append(calls, words)
+				calls = append(calls, shellCall{words: words, filter: filterCall[x] && plainWords(x.Args)})
 			}
 		case *syntax.Redirect:
 			if x.Op == syntax.Hdoc || x.Op == syntax.DashHdoc || x.Op == syntax.WordHdoc {
@@ -500,6 +535,46 @@ func shellCalls(input json.RawMessage) ([][]string, bool) {
 		return nil, false
 	}
 	return calls, true
+}
+
+// pipeStages returns the stages of a | pipeline in order. A |& stage ends
+// the flattening: it is a stage of its own, never a filter.
+func pipeStages(b *syntax.BinaryCmd) []*syntax.Stmt {
+	var out []*syntax.Stmt
+	var side func(s *syntax.Stmt)
+	side = func(s *syntax.Stmt) {
+		if inner, ok := s.Cmd.(*syntax.BinaryCmd); ok && inner.Op == syntax.Pipe &&
+			len(s.Redirs) == 0 && !s.Negated && !s.Background {
+			side(inner.X)
+			side(inner.Y)
+			return
+		}
+		out = append(out, s)
+	}
+	side(b.X)
+	side(b.Y)
+	return out
+}
+
+// plainWords reports whether every word is one word after expansion and
+// names no file by a pattern: each part is quoted, or a literal with no
+// glob or brace character. An unquoted $X could split into flags or file
+// operands (grep $X with X="-r ."), and an unquoted * names files.
+func plainWords(words []*syntax.Word) bool {
+	for _, w := range words {
+		for _, p := range w.Parts {
+			switch x := p.(type) {
+			case *syntax.Lit:
+				if strings.ContainsAny(x.Value, "*?[{~") {
+					return false
+				}
+			case *syntax.SglQuoted, *syntax.DblQuoted:
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func wordText(w *syntax.Word) string {
