@@ -147,9 +147,9 @@ When the limit runs out, or the record cannot be written (a busy or unavailable
 store, an unreachable remote store, a payload dp cannot read, a panic), the
 call passes: dp exits 0, writes nothing to stdout, and reports the reason in one
 stderr line. The miss is counted under one reason from a fixed set: `timeout`,
-`store_busy`, `store_unavailable`, `remote_unreachable`, `input_unreadable`,
-`payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`.
-[`dp stats`](stats.md) shows the counts.
+`store_busy`, `store_unavailable`, `store_migrating`, `remote_unreachable`,
+`input_unreadable`, `payload_invalid`, `panic`, `partial`, `adoption_abandoned`,
+`other`. [`dp stats`](stats.md) shows the counts.
 
 The count is one line appended to `hook-misses.log` next to the database
 (`~/.dp/hook-misses.log` by default). It needs no store, so a miss is counted
@@ -170,6 +170,30 @@ the limit, never raise it above the total. Waits inside the hook (the store's
 busy timeout, remote and metrics requests) are all cut off by the total, and
 the wait for a Codex rollout record ends early enough to write the row with an
 unknown outcome rather than miss it.
+
+### Creating and migrating the store
+
+A hook never creates the local store or migrates it to a newer schema: the
+time limit could end the process part way, and a store migration on a large
+database can take longer than the limit on every call. A hook that finds no
+store yet, or a store with an older schema, changes nothing, counts the miss as
+`store_migrating` and lets the call pass; its stderr line says to run
+`dp stats`.
+
+Every ordinary command (`dp init`, `dp stats`, `dp list` and the rest) has no
+time limit and creates or migrates the store when it opens it. A new install
+therefore creates its store in `dp init`, before the hooks are installed. With
+hooks installed some other way, run `dp stats` once after installing; after
+upgrading to a release with a schema change, run it once too, or the hooks
+count `store_migrating` until some ordinary command runs.
+
+Each migration runs in one SQLite transaction (`BEGIN IMMEDIATE`, waiting up
+to the 5 s busy timeout for another writer) that also writes its schema
+version. A process stopped at any point leaves the store at the version before
+that migration, and the next open applies it again. A store left half migrated
+by an earlier release, which ran each statement on its own, is repaired on the
+next open: a column or table the migration adds that is already there is
+skipped, then the version is recorded.
 
 Whether a run is a hook is decided from the hook's own signal before the
 limit starts. `--source codex` is always a hook (every Codex line dp installs

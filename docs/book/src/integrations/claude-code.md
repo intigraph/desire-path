@@ -28,6 +28,11 @@ Both events use the same ingest path. Errors become failure patterns; successful
 calls remain invocations. `record` is a deprecated compatibility command.
 `--track-all` is no longer an installation flag: ingestion captures both outcomes.
 
+A hook never creates the store, so with this manual setup run `dp stats` once
+after installing: until the store exists every call is counted as a
+`store_migrating` miss and nothing is recorded. See
+[Creating and migrating the store](../commands/ingest.md#creating-and-migrating-the-store).
+
 ## Verify capture
 
 First run the [isolated fixture](../getting-started.md#first-success-in-three-commands)

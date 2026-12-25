@@ -11,6 +11,10 @@ for successful and failed tool calls, plus search-guidance and correction hooks.
 See [Using agents](../integrations/index.md) for the complete hook list and
 [capture-only configuration](../integrations/claude-code.md) for the minimal alternative.
 
+Before it installs the hooks, `dp init` creates the local store (or migrates it
+to the current schema): the hooks never do that under their time limit. See
+[Creating and migrating the store](ingest.md#creating-and-migrating-the-store).
+
 ## Flags
 
 | flag | purpose |

@@ -44,9 +44,13 @@ var hookClockStart = func() time.Time { return processStarted }
 
 // Miss reasons. The set is closed: every miss is counted under one of these.
 const (
-	missTimeout           = "timeout"
-	missStoreBusy         = "store_busy"
-	missStoreUnavailable  = "store_unavailable"
+	missTimeout          = "timeout"
+	missStoreBusy        = "store_busy"
+	missStoreUnavailable = "store_unavailable"
+	// missStoreMigrating: the local store does not exist yet or has an older
+	// schema. A hook never creates or migrates it, because its time limit
+	// could stop that work on every call; any ordinary dp command does it.
+	missStoreMigrating    = "store_migrating"
 	missRemoteUnreachable = "remote_unreachable"
 	missInputUnreadable   = "input_unreadable"
 	missPayloadInvalid    = "payload_invalid"
@@ -63,7 +67,7 @@ const (
 
 // hookMissReasons lists the reasons in the order dp stats prints them.
 var hookMissReasons = []string{
-	missTimeout, missStoreBusy, missStoreUnavailable, missRemoteUnreachable,
+	missTimeout, missStoreBusy, missStoreUnavailable, missStoreMigrating, missRemoteUnreachable,
 	missInputUnreadable, missPayloadInvalid, missPanic, missPartial,
 	missAdoptionAbandoned, missOther,
 }

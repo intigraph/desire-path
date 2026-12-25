@@ -107,12 +107,17 @@ When invocation tracking is enabled, the failure rate breakdown shows which tool
 
 Both forms end with the records tool-call hooks did not write: the total, the
 last 24 hours, and the count for each reason (`timeout`, `store_busy`,
-`store_unavailable`, `remote_unreachable`, `input_unreadable`,
+`store_unavailable`, `store_migrating`, `remote_unreachable`, `input_unreadable`,
 `payload_invalid`, `panic`, `partial`, `adoption_abandoned`, `other`). With more than one source, per-source
 counts follow. With `--json` the same numbers are under `hook_misses`
 (`total`, `last_24h`, `by_reason`, `by_source`). The counts come from the local
 counter file `hook-misses.log` next to the database, not from the store, so a
 miss is counted even when the store was its cause. See
 [Hook time limit](ingest.md#hook-time-limit).
+
+`dp stats` is also an ordinary command: it creates a store that does not
+exist yet and migrates an older one, which a hook never does (its misses are
+counted as `store_migrating`). See
+[Creating and migrating the store](ingest.md#creating-and-migrating-the-store).
 
 Run stats periodically to track the health of your AI coding tool integrations.

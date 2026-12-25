@@ -118,6 +118,7 @@ func TestHookTimeLimitCodexSlowRemoteConfigured(t *testing.T) {
 // The fast path still records normally and counts nothing.
 func TestHookTimeLimitFastPathRecords(t *testing.T) {
 	e := newEnv(t)
+	e.createStore()
 	out, stderr, err := e.run(claudeHookPayload(t), "ingest", "--source", "claude-code")
 	if err != nil || out != "" {
 		t.Fatalf("err=%v stdout=%q stderr=%q", err, out, stderr)
@@ -161,5 +162,46 @@ func TestHookTimeLimitSlowManualPipeIsNotAHook(t *testing.T) {
 	st := e.hookMisses()
 	if st.TotalDesires != 1 || st.HookMisses.Total != 0 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// createStore is what a new install does before its first hook (dp init, or
+// any ordinary command): a hook never creates the store itself.
+func (e *dpEnv) createStore() {
+	e.t.Helper()
+	e.mustRun(nil, "stats")
+}
+
+// A new install whose first hooks come before any ordinary command: each hook
+// exits 0 within its limit, counts store_migrating and creates nothing. One
+// ordinary command creates the store, and every hook after it records.
+func TestHookOnANewStoreCountsAMissAndCreatesNothing(t *testing.T) {
+	e := newEnv(t)
+	for range 3 {
+		started := time.Now()
+		out, stderr, err := e.run(claudeHookPayload(t), "ingest", "--source", "claude-code")
+		if took := time.Since(started); took > time.Second+hookProcessMargin {
+			t.Fatalf("hook held the call for %v", took)
+		}
+		if err != nil || out != "" {
+			t.Fatalf("hook must exit 0 with no stdout: err=%v stdout=%q stderr=%q", err, out, stderr)
+		}
+		if !strings.Contains(stderr, "dp stats") {
+			t.Fatalf("the miss does not say how to create the store: %q", stderr)
+		}
+		if _, err := os.Stat(e.dbPath); !os.IsNotExist(err) {
+			t.Fatalf("the hook created the store: %v", err)
+		}
+	}
+	st := e.hookMisses() // dp stats: the ordinary command that creates it
+	if st.TotalDesires != 0 || st.HookMisses.Total != 3 || st.HookMisses.ByReason["store_migrating"] != 3 {
+		t.Fatalf("stats = %+v", st)
+	}
+	for range 2 {
+		e.mustRun(claudeHookPayload(t), "ingest", "--source", "claude-code")
+	}
+	st = e.hookMisses()
+	if st.TotalDesires != 2 || st.HookMisses.Total != 3 {
+		t.Fatalf("after the store was created: %+v", st)
 	}
 }

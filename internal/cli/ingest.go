@@ -170,9 +170,14 @@ func doIngestHook(h *hookRun, raw []byte, sourceName string, started time.Time) 
 		}
 	}
 
-	s, err := openStore()
+	var s store.Store
+	if h != nil && !h.passThrough.Load() {
+		s, err = openHookStore()
+	} else if s, err = openStore(); err != nil {
+		err = missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))
+	}
 	if err != nil {
-		return nil, missed(missStoreUnavailable, fmt.Errorf("open store: %w", err))
+		return nil, err
 	}
 	defer s.Close()
 

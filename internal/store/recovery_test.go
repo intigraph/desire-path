@@ -204,7 +204,7 @@ func TestMigrateV8RollbackAndRetry(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TABLE recoveries; UPDATE schema_version SET version = 5`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.migrateV6(); err != nil {
+	if err := s.migrateOne(6); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`UPDATE schema_version SET version = 7;
