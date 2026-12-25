@@ -37,6 +37,7 @@
 - [dp alias](./commands/alias.md)
 - [dp pave](./commands/pave.md)
 - [dp legend-refresh (entity legend)](./commands/legend.md)
+- [dp entity-use](./commands/entity-use.md)
 - [dp config](./commands/config.md)
 
 ---

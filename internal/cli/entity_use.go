@@ -16,6 +16,7 @@ var (
 	entityUseJobs      string
 	entityUseGazetteer string
 	entityUseKinds     string
+	entityUseUntil     string
 )
 
 var entityUseCmd = &cobra.Command{
@@ -48,6 +49,7 @@ func init() {
 	entityUseCmd.Flags().StringVar(&entityUseJobs, "jobs", "", "directory of job records for the session join")
 	entityUseCmd.Flags().StringVar(&entityUseGazetteer, "gazetteer", "", "gazetteer path (default: the legend gazetteer)")
 	entityUseCmd.Flags().StringVar(&entityUseKinds, "kinds", "gazetteer,item", "extractors to run: gazetteer, item, or both")
+	entityUseCmd.Flags().StringVar(&entityUseUntil, "until", "", "only rows recorded before this RFC 3339 time")
 	rootCmd.AddCommand(entityUseCmd)
 }
 
@@ -61,6 +63,13 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 			items = true
 		default:
 			return fmt.Errorf("unknown --kinds value %q (use gazetteer, item)", k)
+		}
+	}
+	var until time.Time
+	if entityUseUntil != "" {
+		var err error
+		if until, err = time.Parse(time.RFC3339Nano, entityUseUntil); err != nil {
+			return fmt.Errorf("--until: %w", err)
 		}
 	}
 	var g *legend.Gazetteer
@@ -94,7 +103,7 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 	var reads, unjoined, joined int
 	sessions := map[string]bool{}
 	counter := entityuse.NewCounter()
-	err = local.ScanReads(cmd.Context(), func(r store.ReadRow) error {
+	err = local.ScanReads(cmd.Context(), until, func(r store.ReadRow) error {
 		var meta map[string]json.RawMessage
 		if json.Unmarshal(r.Metadata, &meta) != nil || !entityuse.IsQuipuRead(r.ToolName, meta) {
 			return nil

@@ -32,7 +32,7 @@ func TestScanReadsSelectsSuccessfulReadCandidatesAcrossPages(t *testing.T) {
 	add("bad-meta", "Bash", false, `not json`)
 
 	got := map[string]bool{}
-	if err := s.ScanReads(ctx, func(r ReadRow) error { got[r.ID] = true; return nil }); err != nil {
+	if err := s.ScanReads(ctx, time.Time{}, func(r ReadRow) error { got[r.ID] = true; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != readPage+4 || !got["sd"] || !got["q0"] || !got[fmt.Sprintf("q%d", readPage+2)] {
@@ -42,5 +42,24 @@ func TestScanReadsSelectsSuccessfulReadCandidatesAcrossPages(t *testing.T) {
 		if got[id] {
 			t.Errorf("ScanReads returned %s", id)
 		}
+	}
+}
+
+func TestScanReadsUntil(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for i, id := range []string{"early", "late"} {
+		inv := model.Invocation{ID: id, Source: "claude-code", ToolName: "mcp__quipu__quipu_ask", Timestamp: base.Add(time.Duration(i) * time.Hour), Metadata: []byte(`{}`)}
+		if err := s.RecordInvocation(ctx, inv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	if err := s.ScanReads(ctx, base.Add(30*time.Minute), func(r ReadRow) error { got = append(got, r.ID); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "early" {
+		t.Errorf("ScanReads until = %v", got)
 	}
 }

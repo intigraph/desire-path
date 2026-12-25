@@ -39,6 +39,26 @@ This command is useful for bulk imports, integrating with custom AI tools, or pr
 
 Plugins are discovered from the `source/` package. To add a new source, implement the Source interface and register it in the plugin registry.
 
+## Job attribution and Quipu read inputs
+
+Every row records, in `metadata`, the `shanty_agent` and `shanty_task` values
+of the hook process environment when they are set (a job's name and its task).
+A hook runs as a child of the agent, so it inherits them; a value over 200
+bytes is dropped. Rows from sessions outside a job carry neither.
+
+dp drops tool inputs, with one exception: the input of a Quipu read is kept as
+`tool_input` in `metadata`, beside the stored `tool_response`, so the read's
+target (the item shown, the query asked, the URL fetched) is not lost. A Quipu
+read is a Quipu MCP tool (`mcp__…` with `quipu` in its name) or a shell call
+whose `command_argv0` includes `sd`, `st-context`, `cy` or `curl`. Before it is
+stored, credential values in the input are replaced with `<redacted>`:
+authorization, cookie, token and key headers, `curl -u`/`--user`, secret query
+or form parameters, and JSON keys whose name says token, password, secret, key,
+cookie or credential. An input over 64 KiB is recorded as
+`tool_input_omitted: "oversize"`. Like the response, the input stays in the
+local store; ingest sends it nowhere. `dp entity-use` derives ids and counts
+from these rows.
+
 ## Codex tool calls
 
 Codex has no `PostToolUseFailure` event: `PostToolUse` fires once for every

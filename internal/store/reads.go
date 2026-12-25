@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // ReadRow is one successful candidate Quipu read, as entity-use needs it.
@@ -22,18 +23,24 @@ const readPage = 500
 // Quipu read: a tool whose name names Quipu, or a shell call whose parsed
 // programs include sd, st-context, cy or curl. Rows come in rowid order, one
 // short query per page.
-func (s *SQLiteStore) ScanReads(ctx context.Context, fn func(ReadRow) error) error {
+//
+// A non-zero until keeps only rows recorded before it.
+func (s *SQLiteStore) ScanReads(ctx context.Context, until time.Time, fn func(ReadRow) error) error {
 	const q = `SELECT rowid, id, COALESCE(instance_id, ''), tool_name, COALESCE(metadata, '')
 FROM invocations
-WHERE rowid > ? AND is_error = 0 AND (
+WHERE rowid > ? AND is_error = 0 AND (? = '' OR timestamp < ?) AND (
   (tool_name LIKE 'mcp%' AND lower(tool_name) LIKE '%quipu%')
   OR (json_valid(metadata) AND EXISTS (
     SELECT 1 FROM json_each(metadata, '$.command_argv0')
     WHERE value IN ('sd', 'st-context', 'cy', 'curl'))))
 ORDER BY rowid LIMIT ?`
 	var after int64
+	var before string
+	if !until.IsZero() {
+		before = until.UTC().Format(time.RFC3339Nano)
+	}
 	for {
-		rows, err := s.db.QueryContext(ctx, q, after, readPage)
+		rows, err := s.db.QueryContext(ctx, q, after, before, before, readPage)
 		if err != nil {
 			return fmt.Errorf("scan reads: %w", err)
 		}
