@@ -45,6 +45,21 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 			return fmt.Errorf("--source flag is required (available: %s)", strings.Join(names, ", "))
 		}
 
+		if ingestSource == "codex" {
+			// A Codex hook: dp must never be the reason a turn stops.
+			return failOpen(cmd.ErrOrStderr(), codexHookBudget(), func() error {
+				raw, err := io.ReadAll(os.Stdin)
+				if err != nil {
+					return fmt.Errorf("reading stdin: %w", err)
+				}
+				inv, err := doIngestRaw(raw, ingestSource)
+				if err == nil && inv != nil && jsonOutput {
+					return json.NewEncoder(os.Stdout).Encode(inv)
+				}
+				return err
+			})
+		}
+
 		inv, err := doIngest(ingestSource)
 		if err != nil {
 			return err
@@ -72,7 +87,15 @@ func doIngest(sourceName string) (*model.Invocation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading stdin: %w", err)
 	}
+	return doIngestRawSince(raw, sourceName, started)
+}
 
+// doIngestRaw is doIngest for a payload already read.
+func doIngestRaw(raw []byte, sourceName string) (*model.Invocation, error) {
+	return doIngestRawSince(raw, sourceName, time.Now())
+}
+
+func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.Invocation, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)

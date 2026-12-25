@@ -210,6 +210,15 @@ func enrichTurnContext(s store.Store, inv *model.Invocation, fields *source.Fiel
 		path:      extraString(fields.Extra, "transcript_path"),
 		toolUseID: extraString(fields.Extra, "tool_use_id"),
 	}
+	if inv.Source == "codex" {
+		// A Codex rollout is not a Claude transcript, and Codex names the turn
+		// in the payload itself. Parsing the rollout here would only queue
+		// pending lookups that can never resolve.
+		if turn := extraString(fields.Extra, "turn_id"); turn != "" {
+			inv.TurnID = inv.InstanceID + ":" + turn
+		}
+		return turnContext{}
+	}
 	if t.path == "" || t.toolUseID == "" {
 		return t
 	}
