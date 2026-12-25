@@ -285,6 +285,31 @@ func codexToolUseInstalled(config map[string]interface{}) bool {
 	return false
 }
 
+// CodexToolUseHookCount counts how many PostToolUse hooks in the Codex
+// config.toml at path run dp's tool-use command, under any matcher. A missing
+// file counts zero. Codex runs every hook it finds, so a count above one in
+// the files one Codex process reads records each call more than once.
+func CodexToolUseHookCount(path string) (int, error) {
+	config, err := readCodexConfig(path)
+	if err != nil {
+		return 0, err
+	}
+	hooks, _ := config["hooks"].(map[string]interface{})
+	groups, _ := hooks["PostToolUse"].([]interface{})
+	count := 0
+	for _, raw := range groups {
+		group, _ := raw.(map[string]interface{})
+		commands, _ := group["hooks"].([]interface{})
+		for _, raw := range commands {
+			command, _ := raw.(map[string]interface{})
+			if command["type"] == "command" && command["command"] == dpCodexToolUseCommand {
+				count++
+			}
+		}
+	}
+	return count, nil
+}
+
 // legacyCodexNotify recognizes only the exact argv previously installed by dp.
 func legacyCodexNotify(raw any) bool {
 	arr, ok := raw.([]interface{})
