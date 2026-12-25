@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sync"
 
+	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/source"
 )
@@ -116,4 +117,52 @@ func redactStored(fields *source.Fields) *source.Fields {
 func isNonEmptyString(raw json.RawMessage) bool {
 	var s string
 	return json.Unmarshal(raw, &s) == nil && s != "" && s != redact.Marker
+}
+
+// PrepareInvocation applies the same privacy step IngestFields applies (the
+// no-store rule, then credential redaction) to an invocation that reached
+// the store by another path, such as POST /api/v1/invocations. Metadata that
+// is not a JSON object cannot be inspected key by key: under no-store it is
+// replaced by its size, otherwise it is redacted as one value.
+func PrepareInvocation(inv *model.Invocation) {
+	f := &source.Fields{ToolName: inv.ToolName, InstanceID: inv.InstanceID, ToolInput: inv.ToolInput, CWD: inv.CWD, Error: inv.Error}
+	meta := prepareMetadata(f, inv.Source, inv.Metadata)
+	inv.ToolInput, inv.Error, inv.Metadata = f.ToolInput, f.Error, meta
+}
+
+// PrepareDesire is PrepareInvocation for a desire, such as one posted to
+// POST /api/v1/desires.
+func PrepareDesire(d *model.Desire) {
+	f := &source.Fields{ToolName: d.ToolName, InstanceID: d.SessionID, ToolInput: d.ToolInput, CWD: d.CWD, Error: d.Error}
+	meta := prepareMetadata(f, d.Source, d.Metadata)
+	d.ToolInput, d.Error, d.Metadata = f.ToolInput, f.Error, meta
+}
+
+// prepareMetadata runs withholdText and redactStored over f with meta as its
+// Extra, writes the input and error text back into f and returns the new
+// metadata.
+func prepareMetadata(f *source.Fields, sourceName string, meta json.RawMessage) json.RawMessage {
+	var extra map[string]json.RawMessage
+	object := len(meta) == 0 || string(meta) == "null" || json.Unmarshal(meta, &extra) == nil
+	if !object {
+		// A scalar or array: carry it under a text key so both steps treat it
+		// as text, then unwrap it.
+		extra = map[string]json.RawMessage{"tool_response": meta}
+	}
+	f.Extra = extra
+	out := redactStored(withholdText(f, sourceName))
+	*f = *out
+	if !object {
+		if v, ok := out.Extra["tool_response"]; ok && len(out.Extra) == 1 {
+			return v
+		}
+	}
+	if len(out.Extra) == 0 {
+		return meta
+	}
+	b, err := json.Marshal(out.Extra)
+	if err != nil {
+		return nil
+	}
+	return b
 }

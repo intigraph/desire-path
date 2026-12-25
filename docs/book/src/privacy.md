@@ -63,10 +63,17 @@ how many values were replaced as `redacted_credentials`, never the values.
 
 The pattern set (in `internal/redact`) covers:
 
-- `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-*-Token`,
-  `X-*-Key`, `X-*-Secret` and `Api-Key` header values, and bare `Bearer`
-  tokens;
-- `curl -u` / `--user` credentials and `user:secret@` in URLs;
+- `Authorization`, `Proxy-Authorization`, `PRIVATE-TOKEN`, `*-Token`,
+  `*-Key`, `*-Secret` and `Api-Key` header values, and bare `Bearer` tokens;
+- `Cookie` and `Set-Cookie` headers: the whole value, every `name=value` pair
+  and attribute to the end of the line, not only the first pair;
+- inside a `curl` command (from `curl` to the next unquoted `;`, `|`, `&` or
+  newline): the values of `-u`/`--user`, `-b`/`--cookie` and
+  `--oauth2-bearer`. `--user-agent` is not touched;
+- for any other program, `-u`/`--user` only when the value has the
+  `user:password` shape, so `git push -u origin main`, `sort -u`,
+  `python -u` and `ps -u name` are stored as they were;
+- `user:secret@` in URLs;
 - `password=`, `token=`, `access_token=`, `api_key=`, `client_secret=` and
   similar parameters and assignments, including JSON `"password": "..."`;
 - string values under secret-named JSON keys (`*token*`, `*password*`,
@@ -105,7 +112,11 @@ same host. `--addr` binds elsewhere; dp prints a warning when the address is
 not loopback. Only do that behind something that authenticates (an SSH tunnel,
 or a reverse proxy with auth).
 
-`POST /api/v1/ingest` applies the same no-store rule and redaction as
-`dp ingest`, read from the server's own config. A client in
+Every write path that stores call text applies the same no-store rule and
+redaction as `dp ingest`, read from the server's own config:
+`POST /api/v1/ingest`, and also `POST /api/v1/invocations` and
+`POST /api/v1/desires`, which take a ready-made row. On those two, a no-store
+tool's row keeps its sizes but no input, error or metadata text, and a
+credential in the input, error or metadata becomes `<redacted>`. A client in
 `store_mode = "remote"` runs ingest itself and sends the already-withheld,
 already-redacted row.

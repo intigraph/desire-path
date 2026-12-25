@@ -133,3 +133,64 @@ func TestNoStoreDefaultsAndConfig(t *testing.T) {
 		t.Error("zero rule matched")
 	}
 }
+
+// -u and --user mean a credential only for curl or when the value has the
+// user:password shape. Other programs' flags must reach the store unchanged.
+func TestUserFlagOutsideCurlIsLeftAlone(t *testing.T) {
+	for _, in := range []string{
+		"git push -u origin main",
+		"sort -u names.txt",
+		"python -u train.py",
+		"ps -u builder",
+		"wget --user-agent 'Mozilla/5.0 (X11; Linux)' https://example.test",
+		"curl --user-agent 'Mozilla/5.0 (X11; Linux)' https://example.test",
+		"curl -s https://example.test/x; sort -u names.txt",
+		"curl -s https://example.test/x | sort -u",
+		"curl-config --libs -u",
+		"git push -u origin main && curl -s https://example.test",
+	} {
+		if out, n := Text(in); n != 0 || out != in {
+			t.Errorf("changed %q -> %q", in, out)
+		}
+	}
+}
+
+func TestUserFlagCredentials(t *testing.T) {
+	for _, tc := range []struct{ in, secret, keep string }{
+		{"curl -u alice:fakepw1 https://example.test", "fakepw1", "https://example.test"},
+		{"curl --user alice:fakepw2 https://example.test", "fakepw2", "https://example.test"},
+		{"curl --user=alice:fakepw3 https://example.test", "fakepw3", "https://example.test"},
+		{"curl -u 'alice:fake pw4' https://example.test", "fake pw4", "https://example.test"},
+		{"curl -s -u fakeonlyuser5 https://example.test", "fakeonlyuser5", "curl -s -u "},
+		{"wget -u alice:fakepw6 https://example.test", "fakepw6", "wget -u "},
+		{"git push -u origin main && curl -u bob:fakepw7 https://example.test", "fakepw7", "git push -u origin main"},
+		{`{"command":"curl -u carol:fakepw8 \"$S/x\""}`, "fakepw8", "$S/x"},
+	} {
+		out, n := Text(tc.in)
+		if n == 0 || strings.Contains(out, tc.secret) {
+			t.Errorf("secret survived (n=%d): %q", n, out)
+		}
+		if !strings.Contains(out, tc.keep) {
+			t.Errorf("lost %q: %q", tc.keep, out)
+		}
+	}
+}
+
+func TestCookieHeaderRedactsWholeValue(t *testing.T) {
+	for _, tc := range []struct{ in, keep string }{
+		{"Cookie: a=1; session=FAKESESSION", "Cookie: "},
+		{"Set-Cookie: session=FAKESESSION; Path=/; HttpOnly\r\nX-Other: ok", "X-Other: ok"},
+		{`curl -H 'Cookie: a=1; session=FAKESESSION' https://example.test`, "https://example.test"},
+	} {
+		out, n := Text(tc.in)
+		if n == 0 || strings.Contains(out, "FAKESESSION") {
+			t.Errorf("cookie survived (n=%d): %q", n, out)
+		}
+		if !strings.Contains(out, tc.keep) {
+			t.Errorf("lost %q: %q", tc.keep, out)
+		}
+		if again, m := Text(out); m != 0 || again != out {
+			t.Errorf("second pass changed %q -> %q", out, again)
+		}
+	}
+}

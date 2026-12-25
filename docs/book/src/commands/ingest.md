@@ -57,8 +57,10 @@ configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
 Before it is stored, credential values in the input are replaced with
-`<redacted>`: `Authorization`, `Cookie`, `PRIVATE-TOKEN` and other token or key
-headers; curl's `-u`/`--user`, `-b`/`--cookie` and `--oauth2-bearer`; secret
+`<redacted>`: `Authorization`, `Cookie` (the whole value), `PRIVATE-TOKEN` and
+other token or key headers; inside a `curl` command, its `-u`/`--user`,
+`-b`/`--cookie` and `--oauth2-bearer` values (other programs' `-u` only when
+it carries `user:password`); secret
 query or form parameters, bare or quoted (`-d 'password=…'`); and JSON keys
 whose name says token, password, secret, key, cookie or credential. An input
 over 64 KiB is recorded as `tool_input_omitted: "oversize"`. Like the

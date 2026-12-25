@@ -24,7 +24,7 @@
       "source": "internal/cli/root.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fcli%2Froot.go",
       "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection.",
-      "source_sha256": "45ed64b779cec7ed56688d1cc2fc5b80d681afc0b7ebd7ef542518be6681305e",
+      "source_sha256": "a278c0e2bb99179e7a5ba07e127d4ca541af0517f59e0b5dc12012a95b00697f",
       "properties": {
         "interfaceKind": "CLI",
         "publicName": "dp --db, --json and command tree"
@@ -35,7 +35,7 @@
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
       "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output and store selection; legacy JSON loading is handled separately.",
-      "source_sha256": "24123a0173daed8211eaa51c74124ccce6322daad7facbf92e62bdaa690a7fbe",
+      "source_sha256": "26e43f8d49f0ce73c42eb2e7db4b1172f80809be62adf4a588e3ea5e485eddfd",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "c204b4aec39a2542687bec1b22592b984e9c08cafbc7741ddb59d332d31124f5",
+      "source_sha256": "a6bfa2a6019ea7a6812cc211bc5144923db872dc499981f6cb7508825dce84ee",
       "properties": {
         "startHereOrder": 2
       }

@@ -27,12 +27,18 @@ type rule struct {
 var rules = []rule{
 	// PEM private key blocks, whole.
 	{re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)},
+	// Cookie and Set-Cookie headers: keep the name, replace the whole value
+	// (every name=value pair and attribute up to the end of the line or the
+	// closing quote), not only the first pair.
+	{re: regexp.MustCompile(`(?i)(\b(?:set-)?cookie\s*:\s*)[^\r\n'"\\]+`), keep: 1},
 	// Authorization-style headers and secret-named headers: keep the name.
-	{re: regexp.MustCompile(`(?i)((?:authorization|proxy-authorization|cookie|set-cookie|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\,;]+`), keep: 1},
+	{re: regexp.MustCompile(`(?i)((?:authorization|proxy-authorization|private-token|[a-z0-9-]*-(?:token|key|secret)|x-[a-z0-9-]*(?:token|key|secret)|api-?key)\s*:\s*)(?:bearer\s+|basic\s+|token\s+)?[^\s'"\\,;]+`), keep: 1},
 	// A bare bearer token anywhere in text.
 	{re: regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}`), keep: 1},
-	// curl -u / --user credentials.
-	{re: regexp.MustCompile(`((?:^|\s)(?:-u|--user)\s*['"]?)[^\s'"\\]+`), keep: 1},
+	// -u / --user followed by a user:password value, whatever the program.
+	// Other -u flags (git push -u, sort -u, python -u, ps -u name) carry no
+	// colon and are left alone; curl's own flags are handled by curlFlags.
+	{re: regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:\s+|=)?['"]?)[^\s'"\\:-][^\s'"\\:]*:[^\s'"\\]+`), keep: 1},
 	// Secret query, form and assignment parameters: password=..., token=...
 	{re: regexp.MustCompile(`(?i)((?:^|[?&;\s,{"'])(?:access_token|refresh_token|id_token|token|api_key|apikey|client_secret|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^&\s'"\\,;}]+`), keep: 1},
 	// Credentials in a URL's userinfo: scheme://user:secret@host
@@ -53,7 +59,7 @@ var rules = []rule{
 // Text returns s with every credential-shaped substring replaced by Marker,
 // and how many replacements were made.
 func Text(s string) (string, int) {
-	n := 0
+	s, n := curlFlags(s)
 	for _, r := range rules {
 		if !r.re.MatchString(s) {
 			continue
@@ -78,6 +84,67 @@ func Text(s string) (string, int) {
 		})
 	}
 	return s, n
+}
+
+// curlProgram finds a curl invocation: the word curl as a command, not part
+// of a longer name (libcurl, curl-config).
+var curlProgram = regexp.MustCompile(`(?:^|[\s/;|&(` + "`" + `'"])(curl)(?:\s|$)`)
+
+// curlFlag matches a curl credential flag and its value: -u/--user,
+// -b/--cookie and --oauth2-bearer, separated by spaces or "=", the value bare
+// or quoted. The flag must stand alone, so --user-agent does not match.
+var curlFlag = regexp.MustCompile(`((?:^|\s)(?:-u|--user|-b|--cookie|--oauth2-bearer)(?:\s+|=))(?:'[^']*'|"[^"]*"|[^\s'"\\]+)`)
+
+// curlFlags redacts curl credential flags, but only inside a curl
+// invocation: from the word curl to the end of its command (an unquoted ;, |,
+// & or newline). The same flags of other programs are left alone.
+func curlFlags(s string) (string, int) {
+	locs := curlProgram.FindAllStringSubmatchIndex(s, -1)
+	if locs == nil {
+		return s, 0
+	}
+	var b strings.Builder
+	n, last := 0, 0
+	for _, loc := range locs {
+		start := loc[2] // the word curl itself
+		if start < last {
+			continue // inside the previous curl command
+		}
+		end := commandEnd(s, start)
+		b.WriteString(s[last:start])
+		seg := curlFlag.ReplaceAllStringFunc(s[start:end], func(m string) string {
+			sub := curlFlag.FindStringSubmatch(m)
+			if strings.TrimPrefix(m, sub[1]) == Marker {
+				return m
+			}
+			n++
+			return sub[1] + Marker
+		})
+		b.WriteString(seg)
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String(), n
+}
+
+// commandEnd returns the index of the first unquoted command separator (;,
+// |, &, newline) at or after start, or len(s).
+func commandEnd(s string, start int) int {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == ';' || c == '|' || c == '&' || c == '\n':
+			return i
+		}
+	}
+	return len(s)
 }
 
 // SecretKey reports a JSON object key whose string value is a secret by name.
