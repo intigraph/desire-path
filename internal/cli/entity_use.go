@@ -34,7 +34,8 @@ read-only and read in short pages, so a running hook is never held up.
 
 The export is off by default: set enabled = true in the [entity_use] table of
 the config file. That table also says what a read is (read_tools,
-write_tools, read_programs), the work-item id pattern (item_pattern), how a
+write_tools, and the closed shell allowlist read_commands with its flags,
+value_flags and read_paths), the work-item id pattern (item_pattern), how a
 task names its item (task_prefixes) and the field paths of a job record
 (job_record). With none of these set, no call is a read.
 

@@ -52,11 +52,25 @@ dp drops tool inputs, with one exception: the input of a Quipu read is kept as
 target (the item shown, the query asked, the URL fetched) is not lost. What a
 read is comes from the same `[entity_use]` table that `dp entity-use` uses:
 a tool whose name matches a `read_tools` glob and no `write_tools` glob, or a
-shell call whose `command_argv0` includes one of `read_programs` and that runs
-no write. A shell call is a write when a read program in it is called with a
-`write_commands` subcommand, or when it is curl sending PUT, PATCH or DELETE,
-or POST (`-X POST`, or a body from `-d`, `--data*`, `--json`, `-F` or `-T`)
-to a URL whose path matches no `read_paths` glob. A write's input is dropped.
+shell call that positively matches the closed read allowlist. Every other
+call is not a read, including any command dp cannot parse, and its input is
+dropped. Each call in the command that names a read program must be a read:
+
+- a program's call is a read when its leading words, with its flags and their
+  values skipped, match a `read_commands` entry (`"tool show"` matches
+  `tool --db x show y`). Every flag must be listed for the program in `flags`
+  or `value_flags`; an unknown flag, whose value could move the subcommand,
+  makes the call not a read. `tool --db x create` is not a read.
+- curl is a read when `read_commands` holds `"curl"`, every flag in the call is
+  one dp knows (`-K`/`--config`, `-Q` and `--next` are never reads), it uploads
+  nothing (`-T`), and either it sends GET or HEAD with no body, or it sends
+  POST (`-X POST`, or a body from `-d`, `--data*`, `--json` or `-F`) to URLs
+  whose paths all match `read_paths`. Combined short flags are parsed, so
+  `-sX DELETE`, `-sXPOST` and `-sd {}` are seen. With no `read_paths`, no POST
+  is a read.
+- a read program named anywhere else (`xargs tool create`,
+  `sh -c 'tool create'`) makes the command not a read.
+
 With none configured (the default), no input is kept. See
 [dp entity-use](./entity-use.md#configuration).
 
