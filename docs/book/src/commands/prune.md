@@ -27,7 +27,7 @@ dp prune --vacuum       # drop it and shrink the file
 ```
 
 `--days N` overrides the setting for one run. Both take at most 36500 days
-(100 years): `dp prune` refuses a larger value, and drops nothing. No hook
+(100 years): `dp prune` refuses a larger or negative value, and drops nothing. No hook
 prunes: only this command does. Run it by hand or from a scheduled job.
 
 `--dry-run` opens the database read-only: it writes nothing, never migrates

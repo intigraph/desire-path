@@ -34,7 +34,7 @@ failure rates and sizes still work.
 Retention is off by default (response_retention_days = 0 keeps responses
 for good); dp prune then does nothing. --days overrides the setting for one
 run. Both take at most 36500 days (100 years); dp prune refuses a larger
-value and drops nothing. A hook never prunes: only this command does.
+or negative value and drops nothing. A hook never prunes: only this command does.
 
 When the entity-use export is enabled ([entity_use] enabled = true), it reads
 the stored responses, so it has to run first. dp prune refuses when the last
@@ -93,7 +93,7 @@ func runPrune(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	days, from := cfg.ResponseRetentionDays, "response_retention_days"
-	if pruneDays >= 0 {
+	if cmd.Flags().Changed("days") {
 		days, from = pruneDays, "--days"
 	}
 	if days < 0 || days > config.MaxResponseRetentionDays {

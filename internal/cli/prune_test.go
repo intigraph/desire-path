@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"github.com/scbrown/desire-path/internal/legend"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/store"
 )
@@ -63,6 +64,7 @@ func (f *pruneFixture) writeConfig(body string) {
 func (f *pruneFixture) run(args ...string) (string, error) {
 	f.t.Helper()
 	pruneDays, pruneDryRun, pruneVacuum, jsonOutput = -1, false, false, false
+	pruneCmd.Flags().Lookup("days").Changed = false // cobra keeps it across runs
 	var out bytes.Buffer
 	rootCmd.SetOut(&out)
 	defer rootCmd.SetOut(nil)
@@ -109,6 +111,22 @@ func (f *pruneFixture) exportMark() exportMark {
 		f.t.Fatal(err)
 	}
 	return m
+}
+
+// export runs the dp entity-use command, with an empty gazetteer.
+func (f *pruneFixture) export() {
+	f.t.Helper()
+	gaz := filepath.Join(filepath.Dir(f.db), "gazetteer.json")
+	if err := legend.Write(gaz, legend.File{Generated: time.Now(), Entries: []legend.Entry{{IRI: "http://example.test/a", Label: "example-a", Type: "Service"}}}); err != nil {
+		f.t.Fatal(err)
+	}
+	entityUseJobs, entityUseKinds, entityUseUntil, jsonOutput = "", "", "", false
+	rootCmd.SetArgs([]string{"entity-use", "--db", f.db, "--gazetteer", gaz})
+	var err error
+	captureStdout(f.t, func() { err = rootCmd.Execute() })
+	if err != nil {
+		f.t.Fatalf("entity-use: %v", err)
+	}
 }
 
 // exec runs SQL on the database directly, to renumber rows.
@@ -334,6 +352,24 @@ func TestPruneRefusesRetentionPastLimit(t *testing.T) {
 	}
 }
 
+// A negative --days is refused, not taken as "use the setting".
+func TestPruneRefusesNegativeDays(t *testing.T) {
+	for _, n := range []string{"-1", "-5", strconv.Itoa(math.MinInt)} {
+		f := newPruneFixture(t)
+		f.writeConfig("response_retention_days = 30\n")
+		if _, err := f.run("--days=" + n); err == nil || !strings.Contains(err.Error(), "--days is "+n) {
+			t.Errorf("--days=%s: %v; want a refusal", n, err)
+		}
+		f.writeConfig("response_retention_days = " + n + "\n")
+		if _, err := f.run(); err == nil || !strings.Contains(err.Error(), "response_retention_days") {
+			t.Errorf("response_retention_days = %s: %v; want a refusal", n, err)
+		}
+		if !f.hasResponse("old") {
+			t.Fatalf("%s days dropped text", n)
+		}
+	}
+}
+
 func TestPruneAtRetentionLimitKeepsText(t *testing.T) {
 	f := newPruneFixture(t)
 	if _, err := f.run("--days", strconv.Itoa(config.MaxResponseRetentionDays)); err != nil {
@@ -475,6 +511,39 @@ func TestPruneRefusesMarkWithoutSchemaVersion(t *testing.T) {
 	}
 	if !f.hasResponse("old") {
 		t.Fatal("refused prune dropped text")
+	}
+
+	// One ordinary export writes a good mark over it, and the prune runs.
+	f.export()
+	if m, ok, err := readExportMark(f.db); err != nil || !ok || m.SchemaVersion == 0 || m.MaxRowID != 2 {
+		t.Fatalf("mark after a fresh export = %+v, %v, %v", m, ok, err)
+	}
+	if _, err := f.run(); err != nil {
+		t.Fatalf("prune after a fresh export: %v", err)
+	}
+	if f.hasResponse("old") || !f.hasResponse("new") {
+		t.Error("prune after a fresh export must drop the old response only")
+	}
+}
+
+// After --vacuum, one run of dp entity-use is enough for the next prune.
+func TestPruneAfterVacuumAndExportCommand(t *testing.T) {
+	f := newPruneFixture(t)
+	f.writeConfig(entityUseOn)
+	f.export()
+	if _, err := f.run("--vacuum"); err != nil {
+		t.Fatal(err)
+	}
+	f.recordLate()
+	if _, err := f.run(); err == nil {
+		t.Fatal("prune after a vacuum ran without a new export")
+	}
+	f.export()
+	if _, err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if f.hasResponse("late") || !f.hasResponse("new") {
+		t.Error("prune after a fresh export must drop the late old response only")
 	}
 }
 

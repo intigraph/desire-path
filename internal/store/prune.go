@@ -167,7 +167,7 @@ WHERE rowid > ? AND rowid <= ? AND substr(timestamp, 1, 19) <= ?
 		defer conn.ExecContext(context.Background(), `ROLLBACK`) //nolint:errcheck // no-op after COMMIT
 	}
 	if opts.SchemaVersion != 0 && table == "invocations" {
-		v, err := schemaVersion(ctx, conn)
+		v, err := readSchemaVersion(ctx, conn)
 		if err != nil {
 			return 0, fmt.Errorf("prune %s: %w", table, err)
 		}
@@ -274,10 +274,10 @@ func (s *SQLiteStore) MaxInvocationRowID(ctx context.Context) (int64, error) {
 // schema change increments in the same commit. While it is unchanged, no
 // VACUUM has renumbered a row.
 func (s *SQLiteStore) SchemaVersion(ctx context.Context) (int64, error) {
-	return schemaVersion(ctx, s.db)
+	return readSchemaVersion(ctx, s.db)
 }
 
-func schemaVersion(ctx context.Context, q queryRower) (int64, error) {
+func readSchemaVersion(ctx context.Context, q queryRower) (int64, error) {
 	var v int64
 	if err := q.QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&v); err != nil {
 		return 0, fmt.Errorf("schema_version: %w", err)

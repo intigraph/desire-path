@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -318,5 +319,61 @@ func TestPruneResponsesRefusesBoundFromBeforeVacuum(t *testing.T) {
 	}
 	if res, err := s.PruneResponses(ctx, opts); err != nil || res.Invocations != 1 {
 		t.Fatalf("prune with a current bound: %+v, %v", res, err)
+	}
+}
+
+// A VACUUM by another connection between two pages stops the prune before it
+// touches the next page.
+func TestPruneStopsWhenVacuumedBetweenPages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dp.db")
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	ctx := context.Background()
+	const n = prunePage + 1 // the second row is alone on the second page
+	for _, id := range []string{"first", "second"} {
+		if err := s.RecordInvocation(ctx, model.Invocation{ID: id, Source: "x", ToolName: "t", Timestamp: time.Now().Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE invocations SET rowid = ? WHERE id = 'second'`, n); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The VACUUM starts while the first page holds the lock, and gets it in
+	// the rest after that page.
+	vacuumed := make(chan error, 1)
+	var pages int
+	prunePause = 2 * time.Second
+	prunePageRead = func(string, int64, int64) {
+		if pages++; pages == 1 {
+			go func() { vacuumed <- other.Vacuum(ctx) }()
+		}
+	}
+	t.Cleanup(func() { prunePause = 50 * time.Millisecond; prunePageRead = nil })
+
+	_, err = s.PruneResponses(ctx, PruneOptions{Before: time.Now(), MaxInvocationRowID: n, SchemaVersion: v})
+	if verr := <-vacuumed; verr != nil {
+		t.Fatalf("vacuum between pages: %v", verr)
+	}
+	if !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("prune with a vacuum between pages: %v", err)
+	}
+	if pages != 1 {
+		t.Errorf("%d pages read, want 1", pages)
+	}
+	if _, ok := pruneMeta(t, s, "invocations", "second")["tool_response"]; !ok {
+		t.Error("the page after the vacuum was pruned")
 	}
 }
