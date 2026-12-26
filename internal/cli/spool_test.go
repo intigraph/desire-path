@@ -387,7 +387,11 @@ func TestTheDrainRemovesHalfWrittenCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	past := time.Now().Add(-time.Hour)
+	recent := time.Now().Add(-30 * time.Minute)
+	if err := os.Chtimes(fresh, recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(old, past, past); err != nil {
 		t.Fatal(err)
 	}
@@ -528,12 +532,16 @@ func TestAFullSpoolRefusesAndCounts(t *testing.T) {
 	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 2 {
 		t.Fatalf("half written file: waiting %d, misses %+v", n, hookMisses(t))
 	}
-	spoolMaxFiles, spoolMaxBytes = 2, oldBytes
+	spoolMaxFiles, spoolMaxBytes = 3, oldBytes
 	put()
-	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 3 {
+	if n := waiting(t).Waiting; n != 3 || hookMisses(t).ByReason[missSpoolFull] != 2 {
+		t.Fatalf("partial file used a call slot: waiting %d, misses %+v", n, hookMisses(t))
+	}
+	put()
+	if n := waiting(t).Waiting; n != 3 || hookMisses(t).ByReason[missSpoolFull] != 3 {
 		t.Fatalf("number limit: waiting %d, misses %+v", n, hookMisses(t))
 	}
-	if n, err := drainNow(t); n != 2 || err != nil {
+	if n, err := drainNow(t); n != 3 || err != nil {
 		t.Fatalf("drained %d, %v", n, err)
 	}
 }
@@ -553,5 +561,32 @@ func TestTheDrainRefusesALinkedSpool(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(other, "1-x"+spoolSuffix)); err != nil {
 		t.Errorf("a file behind the link is gone: %v", err)
+	}
+}
+
+func TestTheDrainRefusesALinkedCall(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := spoolCall([]byte(failedClaudeCall("linked")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(spoolPath(), waiting(t).names[0])
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoolCall([]byte(failedClaudeCall("regular")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err == nil {
+		t.Errorf("drained %d, %v, want one regular call and a link error", n, err)
+	}
+	if inv, _ := rowsOf(t); len(inv) != 1 {
+		t.Errorf("stored %d calls, want 1", len(inv))
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("refused link removed: %v", err)
 	}
 }

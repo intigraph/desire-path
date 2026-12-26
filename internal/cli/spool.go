@@ -48,7 +48,7 @@ var (
 	// new program.
 	drainMaxLinger = time.Minute
 	// Above either limit a new call is missed, so that a store that stays
-	// unusable cannot fill the disk. Files still being written count too.
+	// unusable cannot fill the disk. Partial writes count only toward bytes.
 	spoolMaxFiles       = 20000
 	spoolMaxBytes int64 = 512 << 20
 	// startDrain starts the drain process. Tests replace it.
@@ -341,11 +341,36 @@ func storeAway(err error) bool {
 	return false
 }
 
+// readWaitingCall checks the directory entry again at drain time and verifies
+// that the opened file is the same regular file before reading any bytes.
+func readWaitingCall(path string) ([]byte, error) {
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, fmt.Errorf("waiting call %s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() // read-only
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(entry, opened) {
+		return nil, fmt.Errorf("waiting call %s changed while opening", path)
+	}
+	return io.ReadAll(f)
+}
+
 // drainOne stores one call and removes its file. It returns the source of a
 // stored call, "" for one that is not to be stored, and an error when the file
 // stays for another try.
 func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, err error) {
-	data, err := os.ReadFile(path)
+	data, err := readWaitingCall(path)
 	if err != nil {
 		return "", err
 	}
@@ -382,12 +407,33 @@ func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, 
 // removeCutOff removes the files of hooks that ended while they wrote them.
 // Such a hook counted its own miss if its time limit ended it.
 func removeCutOff(stderr io.Writer) {
-	files, _ := filepath.Glob(filepath.Join(spoolPath(), "*"+spoolNew))
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > time.Minute {
-			fmt.Fprintln(stderr, "dp: removed a waiting call that was only half written")
-			_ = os.Remove(f)
+	dir := spoolPath()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "dp: checking partial calls: %v\n", err)
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), spoolNew) {
+			continue
 		}
+		info, err := e.Info()
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) { // a hook may have finished
+				fmt.Fprintf(stderr, "dp: checking partial call: %v\n", err)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || time.Since(info.ModTime()) <= time.Hour {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(stderr, "dp: removing partial call: %v\n", err)
+			}
+			continue
+		}
+		fmt.Fprintln(stderr, "dp: removed a waiting call that was only half written")
 	}
 }
 
