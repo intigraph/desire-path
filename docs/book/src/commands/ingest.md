@@ -256,8 +256,9 @@ within a second. Leave the spool off if even that is too much.
   stored twice.
 - While the store cannot be used, calls wait. A call that has waited for a day
   is given up and counted as a miss.
-- With 20,000 calls or 512 MB waiting, a new call is counted as `spool_full`. A
-  call that cannot be put down is counted as `spool_unavailable`.
+- A new call counts as `spool_full` if it would exceed 20,000 waiting calls
+  or 512 MiB including the encoded record. Partial `.new` files use bytes
+  but take no call slots. Other write failures count as `spool_unavailable`.
 - [`dp stats`](stats.md) shows how many calls wait, and how old the oldest is.
 - The drain migrates the store if it has to, since no hook waits for it.
 

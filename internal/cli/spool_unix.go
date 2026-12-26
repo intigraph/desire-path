@@ -21,3 +21,8 @@ func lockFile(f *os.File) (bool, error) {
 
 // detach lets the command outlive the hook and its process group.
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+// A replacement link or FIFO must not stall the drain before it can stat the file.
+func openSpoolFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
