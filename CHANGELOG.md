@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2](https://github.com/intigraph/desire-path/compare/v0.19.1...v0.19.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **hook:** refuse linked calls and retain partial writes for an hour ([#127](https://github.com/intigraph/desire-path/issues/127)) ([efbb218](https://github.com/intigraph/desire-path/commit/efbb218cf4ed334cae3abb5061912f2957ac1179))
+
 ## [0.19.1](https://github.com/intigraph/desire-path/compare/v0.19.0...v0.19.1) (2026-12-26)
 
 
