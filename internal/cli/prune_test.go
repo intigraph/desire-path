@@ -37,8 +37,8 @@ func newPruneFixture(t *testing.T) *pruneFixture {
 		t.Fatal(err)
 	}
 	for _, inv := range []model.Invocation{
-		{ID: "old", Source: "claude-code", ToolName: "mcp__quipu__quipu_ask", Timestamp: time.Now().Add(-60 * 24 * time.Hour), Metadata: []byte(`{"tool_response":"old private text"}`)},
-		{ID: "new", Source: "claude-code", ToolName: "mcp__quipu__quipu_ask", Timestamp: time.Now(), Metadata: []byte(`{"tool_response":"new private text"}`)},
+		{ID: "old", Source: "claude-code", ToolName: "mcp__fictional__lookup", Timestamp: time.Now().Add(-60 * 24 * time.Hour), Metadata: []byte(`{"tool_response":"old private text"}`)},
+		{ID: "new", Source: "claude-code", ToolName: "mcp__fictional__lookup", Timestamp: time.Now(), Metadata: []byte(`{"tool_response":"new private text"}`)},
 	} {
 		if err := s.RecordInvocation(context.Background(), inv); err != nil {
 			t.Fatal(err)
@@ -206,7 +206,7 @@ func TestPruneDaysFlagOverridesConfig(t *testing.T) {
 
 func TestPruneWaitsForEntityUseExport(t *testing.T) {
 	f := newPruneFixture(t)
-	f.writeConfig("response_retention_days = 30\n[entity_use]\nenabled = true\nread_tools = [\"mcp__*quipu*\"]\n")
+	f.writeConfig("response_retention_days = 30\n[entity_use]\nenabled = true\nread_tools = [\"mcp__fictional__*\"]\n")
 
 	_, err := f.run()
 	if err == nil || !strings.Contains(err.Error(), "has not run") {
@@ -395,7 +395,7 @@ func TestPruneCutoff(t *testing.T) {
 	}
 }
 
-const entityUseOn = "response_retention_days = 30\n[entity_use]\nenabled = true\nread_tools = [\"mcp__*quipu*\"]\n"
+const entityUseOn = "response_retention_days = 30\n[entity_use]\nenabled = true\nread_tools = [\"mcp__fictional__*\"]\n"
 
 // recordLate adds a 60-day-old invocation, as a spooled or ingested call can.
 func (f *pruneFixture) recordLate() {
@@ -405,7 +405,7 @@ func (f *pruneFixture) recordLate() {
 		f.t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.RecordInvocation(context.Background(), model.Invocation{ID: "late", Source: "claude-code", ToolName: "mcp__quipu__quipu_ask",
+	if err := s.RecordInvocation(context.Background(), model.Invocation{ID: "late", Source: "claude-code", ToolName: "mcp__fictional__lookup",
 		Timestamp: time.Now().Add(-60 * 24 * time.Hour), Metadata: []byte(`{"tool_response":"late private text"}`)}); err != nil {
 		f.t.Fatal(err)
 	}

@@ -279,11 +279,29 @@ func TestPruneDropsExactlyWhatMatched(t *testing.T) {
 	}
 }
 
-func TestPruneResponsesRefusesFutureCutoff(t *testing.T) {
-	s := newTestStore(t)
+func TestPruneResponsesRequiresPastCutoff(t *testing.T) {
 	now := time.Now()
-	if _, err := s.PruneResponses(context.Background(), PruneOptions{Before: now.Add(time.Hour), Now: now}); err == nil {
-		t.Fatal("a cutoff in the future was accepted")
+	for _, tc := range []struct {
+		name   string
+		before time.Time
+	}{
+		{"equal", now},
+		{"future", now.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			inv := model.Invocation{ID: "old", Source: "x", ToolName: "t", Timestamp: now.Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}
+			if err := s.RecordInvocation(ctx, inv); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.PruneResponses(ctx, PruneOptions{Before: tc.before, Now: now}); err == nil {
+				t.Error("accepted a cutoff at or after now")
+			}
+			if got := pruneMeta(t, s, "invocations", inv.ID)["tool_response"]; string(got) != `"secret"` {
+				t.Errorf("response after refused prune = %s, want original text", got)
+			}
+		})
 	}
 }
 
@@ -351,22 +369,23 @@ func TestPruneStopsWhenVacuumedBetweenPages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The VACUUM starts while the first page holds the lock, and gets it in
-	// the rest after that page.
-	vacuumed := make(chan error, 1)
+	// Run synchronously after the first commit, before the next page starts.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	var pages int
-	prunePause = 2 * time.Second
+	oldPause, oldRead := prunePause, prunePageRead
+	t.Cleanup(func() { prunePause, prunePageRead = oldPause, oldRead })
+	prunePause = 0
 	prunePageRead = func(string, int64, int64) {
-		if pages++; pages == 1 {
-			go func() { vacuumed <- other.Vacuum(ctx) }()
+		pages++
+		if pages == 1 {
+			if err := other.Vacuum(ctx); err != nil {
+				t.Fatalf("vacuum between pages: %v", err)
+			}
 		}
 	}
-	t.Cleanup(func() { prunePause = 50 * time.Millisecond; prunePageRead = nil })
 
 	_, err = s.PruneResponses(ctx, PruneOptions{Before: time.Now(), MaxInvocationRowID: n, SchemaVersion: v})
-	if verr := <-vacuumed; verr != nil {
-		t.Fatalf("vacuum between pages: %v", verr)
-	}
 	if !errors.Is(err, ErrRowsRenumbered) {
 		t.Fatalf("prune with a vacuum between pages: %v", err)
 	}

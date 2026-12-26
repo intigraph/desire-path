@@ -21,7 +21,7 @@ var ErrRowsRenumbered = errors.New("the database was vacuumed or migrated since 
 
 // PruneOptions selects the rows whose response text PruneResponses drops.
 type PruneOptions struct {
-	// Before drops response text of rows recorded strictly before it.
+	// Before must precede Now. Only rows recorded before Before are eligible.
 	Before time.Time
 	// MaxInvocationRowID, when positive, leaves invocations with a larger
 	// rowid untouched: rows written after an export saw the table. Negative
@@ -57,8 +57,8 @@ const prunePage = 500
 // it. Tests set it to 0.
 var prunePause = 50 * time.Millisecond
 
-// prunePageRead, when set, is told the rowid range of each page read. Tests
-// use it to count reads.
+// prunePageRead, when set, runs after a successful page releases its lock.
+// Tests use it to count pages and synchronize writes between them.
 var prunePageRead func(table string, lo, hi int64)
 
 // PruneResponses drops the response text (ResponseKeys) from the metadata of
@@ -78,8 +78,8 @@ func (s *SQLiteStore) PruneResponses(ctx context.Context, opts PruneOptions) (Pr
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	if opts.Before.After(opts.Now) {
-		return res, fmt.Errorf("prune: the cutoff %s is in the future", opts.Before.UTC().Format(time.RFC3339))
+	if !opts.Before.Before(opts.Now) {
+		return res, fmt.Errorf("prune: the cutoff %s must be strictly before now", opts.Before.UTC().Format(time.RFC3339))
 	}
 	if opts.SchemaVersion != 0 {
 		// Checked here for both tables, and again in each page of
@@ -131,6 +131,9 @@ func (s *SQLiteStore) pruneTable(ctx context.Context, table string, opts PruneOp
 		if err != nil {
 			return touched, err
 		}
+		if prunePageRead != nil {
+			prunePageRead(table, lo, hi)
+		}
 	}
 	return touched, nil
 }
@@ -174,9 +177,6 @@ WHERE rowid > ? AND rowid <= ? AND substr(timestamp, 1, 19) <= ?
 		if v != opts.SchemaVersion {
 			return 0, fmt.Errorf("prune %s: %w", table, ErrRowsRenumbered)
 		}
-	}
-	if prunePageRead != nil {
-		prunePageRead(table, lo, hi)
 	}
 	rows, err := conn.QueryContext(ctx, q, lo, hi, second)
 	if err != nil {

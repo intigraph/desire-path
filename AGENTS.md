@@ -175,6 +175,7 @@ func TestSomething(t *testing.T) {
 
 - Test files live next to the code they test: `store/sqlite_test.go`
 - Use `t.TempDir()` for any file/DB operations in tests.
+- A package whose tests can reach `internal/metrics` clears `DESIRE_PATH_METRICS_PUSHGATEWAY` and `DESIRE_PATH_METRICS_PASSWORD_FILE` in `TestMain`. An isolated HOME does not stop a push. A test that needs a gateway starts its own `httptest` server and sets the variable with `t.Setenv`.
 
 ## Dependencies
 
