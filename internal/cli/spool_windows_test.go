@@ -9,6 +9,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func symlinkPrivilegeMissing(err error) bool {
+	return errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)
+}
+
 func TestDrainWindowsReparseSwap(t *testing.T) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	spoolEnvForTest(t)
@@ -34,12 +38,7 @@ func TestDrainWindowsReparseSwap(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A link back to the original would pass a target identity check.
-		if err := os.Symlink(target, path); err != nil {
-			if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
-				t.Skip("creating symlinks requires Windows Developer Mode or privilege")
-			}
-			t.Fatal(err)
-		}
+		spoolSymlink(t, target, path)
 		swapped = true
 		f, err := old(name)
 		if err == nil {

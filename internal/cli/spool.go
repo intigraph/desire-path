@@ -33,7 +33,8 @@ import (
 const (
 	spoolDir      = "hook-spool"
 	spoolSuffix   = ".call"
-	spoolNew      = ".new" // still being written
+	spoolRetired  = ".retired" // drain-only, recoverable after interruption
+	spoolNew      = ".new"     // still being written
 	spoolLockFile = "drain.lock"
 	// A call that cannot be stored for this long is given up and counted.
 	spoolMaxAge = 24 * time.Hour
@@ -186,7 +187,7 @@ func readSpool(dir string) (SpoolStats, error) {
 		return st, err
 	}
 	for _, e := range entries {
-		complete := strings.HasSuffix(e.Name(), spoolSuffix)
+		complete := strings.HasSuffix(e.Name(), spoolSuffix) || strings.HasSuffix(e.Name(), spoolRetired)
 		if !complete && !strings.HasSuffix(e.Name(), spoolNew) {
 			continue
 		}
@@ -347,63 +348,78 @@ func storeAway(err error) bool {
 	return false
 }
 
-// claimWaitingCall moves the opened entry to a fresh name owned by the sole
-// drain. Keep the timestamp and .call suffix so retries, crash recovery and
-// byte accounting still work. Never unlink the producer's path after reading.
-func claimWaitingCall(path string) (string, []byte, error) {
+func freshSpoolName(path, suffix string) string {
+	stamp, _, _ := strings.Cut(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "-")
+	return filepath.Join(filepath.Dir(path), stamp+"-"+uuid.NewString()+suffix)
+}
+
+// retireClaim atomically detaches the current entry before inspecting it.
+// Only the sole drain uses retired names. Never check then unlink a live
+// queue name. If interrupted, readSpool still counts and retries the file.
+func retireClaim(claim string, opened os.FileInfo) error {
+	retired := freshSpoolName(claim, spoolRetired)
+	if err := os.Rename(claim, retired); err != nil {
+		return err
+	}
+	info, err := os.Lstat(retired)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(opened, info) {
+		// A new arrival may already occupy claim. Give the replacement
+		// its own name instead of renaming it back over that arrival.
+		return os.Rename(retired, freshSpoolName(claim, spoolSuffix))
+	}
+	return os.Remove(retired)
+}
+
+// drainOne pins the opened file through storage and cleanup so its identity
+// cannot be reused. A retry leaves the claim in the queue.
+func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, err error) {
 	entry, err := os.Lstat(path)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if !entry.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("waiting call %s is not a regular file", path)
+		return "", fmt.Errorf("waiting call %s is not a regular file", path)
 	}
 	// Windows loads file IDs lazily. Resolve the ID before the open can race.
 	if runtime.GOOS == "windows" && !os.SameFile(entry, entry) {
-		return "", nil, fmt.Errorf("cannot identify waiting call %s", path)
+		return "", fmt.Errorf("cannot identify waiting call %s", path)
 	}
 	f, err := openWaitingCall(path)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	defer f.Close() // read-only
 	opened, err := f.Stat()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
-		return "", nil, fmt.Errorf("waiting call %s changed while opening", path)
+		return "", fmt.Errorf("waiting call %s changed while opening", path)
 	}
 
-	stamp, _, _ := strings.Cut(strings.TrimSuffix(filepath.Base(path), spoolSuffix), "-")
-	claim := filepath.Join(filepath.Dir(path), stamp+"-"+uuid.NewString()+spoolSuffix)
+	claim := freshSpoolName(path, spoolSuffix)
 	if err := os.Rename(path, claim); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	// A swap before rename moves the replacement instead. Leave it queued.
 	moved, err := os.Lstat(claim)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if !moved.Mode().IsRegular() || !os.SameFile(opened, moved) {
-		return "", nil, fmt.Errorf("waiting call %s changed while claiming", path)
+		return "", fmt.Errorf("waiting call %s changed while claiming", path)
 	}
 	data, err := io.ReadAll(f)
-	return claim, data, err
-}
-
-// drainOne stores one call and removes its file. It returns the source of a
-// stored call, "" for one that is not to be stored, and an error when the file
-// stays for another try.
-func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, err error) {
-	claim, data, err := claimWaitingCall(path)
 	if err != nil {
 		return "", err
 	}
 	drop := func(source, reason string, why error) (string, error) {
 		countHookMiss(stderr, source, reason)
 		fmt.Fprintf(stderr, "dp: waiting call not recorded: %v\n", why)
-		return "", os.Remove(claim)
+		return "", retireClaim(claim, opened)
 	}
 	var call spooledCall
 	if err := json.Unmarshal(data, &call); err != nil {
@@ -425,9 +441,9 @@ func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, 
 		return "", err
 	}
 	if !recorded {
-		return "", os.Remove(claim)
+		return "", retireClaim(claim, opened)
 	}
-	return call.Source, os.Remove(claim)
+	return call.Source, retireClaim(claim, opened)
 }
 
 // removeCutOff removes the files of hooks that ended while they wrote them.

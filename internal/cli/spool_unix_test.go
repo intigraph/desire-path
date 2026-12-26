@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+func symlinkPrivilegeMissing(error) bool { return false }
+
 func TestDrainChangedEntry(t *testing.T) {
 	// Bound even a blocking open with no writer. The parent owns the temporary
 	// directory so it can clean up if the child has to be killed.
