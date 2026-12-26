@@ -114,6 +114,9 @@ sessions = "usage.sessions[].id"
 	if err != nil || !ok {
 		t.Fatalf("export mark: %v, %v", ok, err)
 	}
+	if mark.SchemaVersion == 0 {
+		t.Error("export mark has no schema version, so dp prune would refuse it")
+	}
 	if mark.MaxRowID != 8 || time.Since(mark.Until) > time.Minute {
 		t.Errorf("export mark = %+v, want rowid 8 and about now", mark)
 	}

@@ -241,6 +241,10 @@ func (c *Config) SaveTo(path string) error {
 	return nil
 }
 
+// MaxResponseRetentionDays is the largest retention dp prune accepts, in the
+// setting and in --days: 100 years. To keep responses for good, use 0.
+const MaxResponseRetentionDays = 36500
+
 // Get returns the string value of a configuration key.
 func (c *Config) Get(key string) (string, error) {
 	if !validKeys[key] {
@@ -404,8 +408,8 @@ func (c *Config) Set(key, value string) error {
 			break
 		}
 		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 {
-			return fmt.Errorf("response_retention_days must be a whole number of days, 0 to keep responses for good, got %q", value)
+		if err != nil || n < 0 || n > MaxResponseRetentionDays {
+			return fmt.Errorf("response_retention_days must be a whole number of days from 1 to %d, or 0 to keep responses for good, got %q", MaxResponseRetentionDays, value)
 		}
 		c.ResponseRetentionDays = n
 	case "turn_length_threshold":

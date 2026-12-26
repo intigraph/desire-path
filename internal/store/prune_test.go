@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -274,5 +275,48 @@ func TestPruneDropsExactlyWhatMatched(t *testing.T) {
 	again, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff})
 	if err != nil || again.Invocations != 0 {
 		t.Fatalf("second prune = %+v, %v; want nothing", again, err)
+	}
+}
+
+func TestPruneResponsesRefusesFutureCutoff(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now()
+	if _, err := s.PruneResponses(context.Background(), PruneOptions{Before: now.Add(time.Hour), Now: now}); err == nil {
+		t.Fatal("a cutoff in the future was accepted")
+	}
+}
+
+// VACUUM changes the schema version, and a rowid bound read under the old one
+// is refused.
+func TestPruneResponsesRefusesBoundFromBeforeVacuum(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.RecordInvocation(ctx, model.Invocation{ID: "old", Source: "x", ToolName: "t", Timestamp: time.Now().Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.SchemaVersion(ctx)
+	if err != nil || v == 0 {
+		t.Fatalf("schema version = %d, %v", v, err)
+	}
+	if err := s.Vacuum(ctx); err != nil {
+		t.Fatal(err)
+	}
+	opts := PruneOptions{Before: time.Now(), MaxInvocationRowID: 1, SchemaVersion: v}
+	if _, err := s.PruneResponses(ctx, opts); !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("prune with a bound from before the vacuum: %v", err)
+	}
+	// The check under each page's lock catches a VACUUM during the prune.
+	var res PruneResult
+	if _, err := s.prunePage(ctx, "invocations", opts, 0, 1, &res); !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("page with a bound from before the vacuum: %v", err)
+	}
+	if _, ok := pruneMeta(t, s, "invocations", "old")["tool_response"]; !ok {
+		t.Fatal("refused prune dropped text")
+	}
+	if opts.SchemaVersion, err = s.SchemaVersion(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.PruneResponses(ctx, opts); err != nil || res.Invocations != 1 {
+		t.Fatalf("prune with a current bound: %+v, %v", res, err)
 	}
 }

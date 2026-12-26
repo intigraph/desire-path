@@ -337,7 +337,11 @@ matching rows, so a page reads at most 500 rows even when none match; each page
 is read and rewritten in one `BEGIN IMMEDIATE` transaction, with `prunePause`
 (50 ms) between pages so waiting hooks get the lock. `--dry-run` walks the same
 pages through `store.NewReadOnly`: it never creates, migrates or writes the
-database. `--vacuum` is separate and explicit.
+database. `--vacuum` is separate and explicit. `VACUUM` may renumber rows, so it
+first removes the export mark, and the mark carries SQLite's `schema_version`
+(every `VACUUM` increments it), checked under each page's lock. Retention is at
+most `config.MaxResponseRetentionDays`; compute the cutoff with `pruneCutoff`,
+never as a `time.Duration`, which overflows past 106751 days.
 
 ### Signpost event retention
 
