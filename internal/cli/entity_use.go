@@ -138,13 +138,11 @@ func runEntityUse(cmd *cobra.Command, _ []string) error {
 
 	// The export mark is taken before the scan: every row recorded before
 	// this moment, up to this rowid, is read below.
-	started := time.Now().UTC()
-	maxRowID, err := local.MaxInvocationRowID(cmd.Context())
+	mark, err := newExportMark(cmd.Context(), local)
 	if err != nil {
 		return err
 	}
-	mark := exportMark{Until: started, MaxRowID: maxRowID}
-	if !until.IsZero() && until.Before(started) {
+	if !until.IsZero() && until.Before(mark.Until) {
 		mark.Until = until.UTC()
 	}
 

@@ -8,3 +8,9 @@ Run `python3 scripts/test-repository-share-publication.py` and
 `python3 scripts/test-repository-knowledge.py` for local checks.
 Live verification still requires the trusted publisher to deliver the archive,
 checksum and provenance for a release containing this change.
+
+## Response retention
+
+Complete. The configuration summary now gives the retention range. Both
+AGENTS.md records and the configuration guide record match the updated
+guidance on pruning and export marks.

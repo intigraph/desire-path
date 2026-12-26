@@ -1,8 +1,11 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -454,10 +457,16 @@ func TestResponseRetentionDays(t *testing.T) {
 	if got, _ := c.Get("response_retention_days"); got != "30" {
 		t.Errorf("get = %q", got)
 	}
-	for _, bad := range []string{"-1", "30d", "abc"} {
-		if err := c.Set("response_retention_days", bad); err == nil {
-			t.Errorf("%q accepted", bad)
+	for _, bad := range []string{"-1", "30d", "abc", "36501", "106751", "106752", "200000", strconv.Itoa(math.MaxInt), "99999999999999999999"} {
+		if err := c.Set("response_retention_days", bad); err == nil || !strings.Contains(err.Error(), "36500") {
+			t.Errorf("%q: %v; want an error that names the limit", bad, err)
 		}
+		if c.ResponseRetentionDays != 30 {
+			t.Fatalf("refused %q changed the setting to %d", bad, c.ResponseRetentionDays)
+		}
+	}
+	if err := c.Set("response_retention_days", "36500"); err != nil || c.ResponseRetentionDays != MaxResponseRetentionDays {
+		t.Errorf("set the limit: %v, %d", err, c.ResponseRetentionDays)
 	}
 	if err := c.Set("response_retention_days", ""); err != nil || c.ResponseRetentionDays != 0 {
 		t.Errorf("clear: %v, %d", err, c.ResponseRetentionDays)

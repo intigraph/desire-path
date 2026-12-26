@@ -125,8 +125,9 @@ sessions = "usage.sessions[].id"
 ## Export mark and pruning
 
 A finished export writes `<db>.entity-use.json` beside the database: the
-time it started (or `--until`, when earlier) and the last invocation rowid
-it read. [`dp prune`](prune.md) reads that mark and refuses to drop response
+time it started (or `--until`, when earlier), the last invocation rowid it
+read and the database's `schema_version`, which a `VACUUM` changes. [`dp prune`](prune.md) reads that mark and refuses to drop response
 text the export has not read, so run `dp entity-use` before `dp prune`. A
 failed export leaves the mark as it was, and an export over an older window
-never moves it back.
+never moves it back. `dp prune --vacuum` removes the mark, and a mark from
+before any `VACUUM` or migration no longer counts: run the export again.

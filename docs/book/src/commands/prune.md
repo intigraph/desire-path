@@ -26,8 +26,9 @@ dp prune                # drop it
 dp prune --vacuum       # drop it and shrink the file
 ```
 
-`--days N` overrides the setting for one run. No hook prunes: only this
-command does. Run it by hand or from a scheduled job.
+`--days N` overrides the setting for one run. Both take at most 36500 days
+(100 years): `dp prune` refuses a larger or negative value, and drops nothing. No hook
+prunes: only this command does. Run it by hand or from a scheduled job.
 
 `--dry-run` opens the database read-only: it writes nothing, never migrates
 the database and never creates a missing one (a missing database is an
@@ -45,16 +46,21 @@ page.
 
 [`dp entity-use`](entity-use.md) reads the stored responses, so a prune
 must come after it. A finished export writes `<db>.entity-use.json` beside
-the database: the time it started and the last invocation it read. When
+the database: the time it started, the last invocation it read and the
+database's `schema_version`, which a `VACUUM` changes. When
 `[entity_use] enabled = true`, `dp prune`:
 
 - refuses, and drops nothing, if no export has finished over this database;
 - refuses, and drops nothing, if the last export started before the cutoff;
 - never touches an invocation written after that export started, even one
-  with an older timestamp.
+  with an older timestamp;
+- refuses, and drops nothing, if the database was vacuumed or migrated since
+  that export started: its rows may have other numbers now. Marks written by
+  releases before this check are refused too.
 
-So the order is: `dp entity-use` (and load its rows), then `dp prune`. When
-the export is off there is no such check.
+Running `dp entity-use` again clears a refusal. So the order is:
+`dp entity-use` (and load its rows), then `dp prune`. When the export is off
+there is no such check.
 
 ## Report
 
@@ -69,7 +75,10 @@ Dropping text frees pages inside the database file, but the file keeps its
 size. `--vacuum` then runs SQLite `VACUUM`, which rewrites the file without
 the free pages. It needs free disk space about the size of the database and
 holds the write lock while it runs, so hook calls that arrive meanwhile wait
-and may be counted as missed. `--vacuum` with retention off only vacuums.
+and may be counted as missed. A rebuild may renumber rows, so `--vacuum`
+first removes the export mark (and does not vacuum if it cannot): with the
+export on, the next prune needs a new `dp entity-use` run. `--vacuum` with
+retention off only vacuums.
 
 With `--json` it prints `path`, `retention_days`, `cutoff`, `dry_run`,
 `pruned` (`invocations`, `desires`, `metadata_bytes_before`,

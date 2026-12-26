@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,14 +15,22 @@ import (
 // and its counts stay.
 var ResponseKeys = []string{"tool_response", "tool_output", "result", "aggregated_output", "output", "stdout", "stderr"}
 
+// ErrRowsRenumbered says the database was rebuilt or changed its schema since
+// PruneOptions.MaxInvocationRowID was read, so rows may have other rowids.
+var ErrRowsRenumbered = errors.New("the database was vacuumed or migrated since its rows were numbered")
+
 // PruneOptions selects the rows whose response text PruneResponses drops.
 type PruneOptions struct {
-	// Before drops response text of rows recorded strictly before it.
+	// Before must precede Now. Only rows recorded before Before are eligible.
 	Before time.Time
 	// MaxInvocationRowID, when positive, leaves invocations with a larger
 	// rowid untouched: rows written after an export saw the table. Negative
 	// leaves every invocation untouched; 0 sets no bound.
 	MaxInvocationRowID int64
+	// SchemaVersion, when not 0, is the SchemaVersion under which
+	// MaxInvocationRowID was read. Under another one the rowid bound is
+	// meaningless, and the prune stops with ErrRowsRenumbered.
+	SchemaVersion int64
 	// DryRun counts what would change and writes nothing.
 	DryRun bool
 	// Now is recorded on each pruned row as response_pruned.
@@ -48,8 +57,8 @@ const prunePage = 500
 // it. Tests set it to 0.
 var prunePause = 50 * time.Millisecond
 
-// prunePageRead, when set, is told the rowid range of each page read. Tests
-// use it to count reads.
+// prunePageRead, when set, runs after a successful page releases its lock.
+// Tests use it to count pages and synchronize writes between them.
 var prunePageRead func(table string, lo, hi int64)
 
 // PruneResponses drops the response text (ResponseKeys) from the metadata of
@@ -68,6 +77,20 @@ func (s *SQLiteStore) PruneResponses(ctx context.Context, opts PruneOptions) (Pr
 	}
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
+	}
+	if !opts.Before.Before(opts.Now) {
+		return res, fmt.Errorf("prune: the cutoff %s must be strictly before now", opts.Before.UTC().Format(time.RFC3339))
+	}
+	if opts.SchemaVersion != 0 {
+		// Checked here for both tables, and again in each page of
+		// invocations under its lock.
+		v, err := s.SchemaVersion(ctx)
+		if err != nil {
+			return res, fmt.Errorf("prune: %w", err)
+		}
+		if v != opts.SchemaVersion {
+			return res, ErrRowsRenumbered
+		}
 	}
 	if opts.MaxInvocationRowID >= 0 {
 		n, err := s.pruneTable(ctx, "invocations", opts, opts.MaxInvocationRowID, &res)
@@ -108,6 +131,9 @@ func (s *SQLiteStore) pruneTable(ctx context.Context, table string, opts PruneOp
 		if err != nil {
 			return touched, err
 		}
+		if prunePageRead != nil {
+			prunePageRead(table, lo, hi)
+		}
 	}
 	return touched, nil
 }
@@ -143,8 +169,14 @@ WHERE rowid > ? AND rowid <= ? AND substr(timestamp, 1, 19) <= ?
 		}
 		defer conn.ExecContext(context.Background(), `ROLLBACK`) //nolint:errcheck // no-op after COMMIT
 	}
-	if prunePageRead != nil {
-		prunePageRead(table, lo, hi)
+	if opts.SchemaVersion != 0 && table == "invocations" {
+		v, err := readSchemaVersion(ctx, conn)
+		if err != nil {
+			return 0, fmt.Errorf("prune %s: %w", table, err)
+		}
+		if v != opts.SchemaVersion {
+			return 0, fmt.Errorf("prune %s: %w", table, ErrRowsRenumbered)
+		}
 	}
 	rows, err := conn.QueryContext(ctx, q, lo, hi, second)
 	if err != nil {
@@ -238,6 +270,21 @@ func (s *SQLiteStore) MaxInvocationRowID(ctx context.Context) (int64, error) {
 	return id.Int64, nil
 }
 
+// SchemaVersion returns SQLite's schema_version, which every VACUUM and every
+// schema change increments in the same commit. While it is unchanged, no
+// VACUUM has renumbered a row.
+func (s *SQLiteStore) SchemaVersion(ctx context.Context) (int64, error) {
+	return readSchemaVersion(ctx, s.db)
+}
+
+func readSchemaVersion(ctx context.Context, q queryRower) (int64, error) {
+	var v int64
+	if err := q.QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&v); err != nil {
+		return 0, fmt.Errorf("schema_version: %w", err)
+	}
+	return v, nil
+}
+
 // SizeInfo is the database's allocated and free space.
 type SizeInfo struct {
 	Bytes     int64 `json:"bytes"`
@@ -262,7 +309,7 @@ func (s *SQLiteStore) Size(ctx context.Context) (SizeInfo, error) {
 
 // Vacuum rebuilds the database file so freed pages are returned to the disk.
 // It needs free space about the size of the database and holds the write
-// lock while it runs.
+// lock while it runs. It may change the rowids of invocations and desires.
 func (s *SQLiteStore) Vacuum(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
 		return fmt.Errorf("vacuum: %w", err)

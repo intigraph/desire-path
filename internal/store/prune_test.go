@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -274,5 +276,123 @@ func TestPruneDropsExactlyWhatMatched(t *testing.T) {
 	again, err := s.PruneResponses(ctx, PruneOptions{Before: cutoff})
 	if err != nil || again.Invocations != 0 {
 		t.Fatalf("second prune = %+v, %v; want nothing", again, err)
+	}
+}
+
+func TestPruneResponsesRequiresPastCutoff(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name   string
+		before time.Time
+	}{
+		{"equal", now},
+		{"future", now.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			inv := model.Invocation{ID: "old", Source: "x", ToolName: "t", Timestamp: now.Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}
+			if err := s.RecordInvocation(ctx, inv); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.PruneResponses(ctx, PruneOptions{Before: tc.before, Now: now}); err == nil {
+				t.Error("accepted a cutoff at or after now")
+			}
+			if got := pruneMeta(t, s, "invocations", inv.ID)["tool_response"]; string(got) != `"secret"` {
+				t.Errorf("response after refused prune = %s, want original text", got)
+			}
+		})
+	}
+}
+
+// VACUUM changes the schema version, and a rowid bound read under the old one
+// is refused.
+func TestPruneResponsesRefusesBoundFromBeforeVacuum(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.RecordInvocation(ctx, model.Invocation{ID: "old", Source: "x", ToolName: "t", Timestamp: time.Now().Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.SchemaVersion(ctx)
+	if err != nil || v == 0 {
+		t.Fatalf("schema version = %d, %v", v, err)
+	}
+	if err := s.Vacuum(ctx); err != nil {
+		t.Fatal(err)
+	}
+	opts := PruneOptions{Before: time.Now(), MaxInvocationRowID: 1, SchemaVersion: v}
+	if _, err := s.PruneResponses(ctx, opts); !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("prune with a bound from before the vacuum: %v", err)
+	}
+	// The check under each page's lock catches a VACUUM during the prune.
+	var res PruneResult
+	if _, err := s.prunePage(ctx, "invocations", opts, 0, 1, &res); !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("page with a bound from before the vacuum: %v", err)
+	}
+	if _, ok := pruneMeta(t, s, "invocations", "old")["tool_response"]; !ok {
+		t.Fatal("refused prune dropped text")
+	}
+	if opts.SchemaVersion, err = s.SchemaVersion(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.PruneResponses(ctx, opts); err != nil || res.Invocations != 1 {
+		t.Fatalf("prune with a current bound: %+v, %v", res, err)
+	}
+}
+
+// A VACUUM by another connection between two pages stops the prune before it
+// touches the next page.
+func TestPruneStopsWhenVacuumedBetweenPages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dp.db")
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	ctx := context.Background()
+	const n = prunePage + 1 // the second row is alone on the second page
+	for _, id := range []string{"first", "second"} {
+		if err := s.RecordInvocation(ctx, model.Invocation{ID: id, Source: "x", ToolName: "t", Timestamp: time.Now().Add(-time.Hour), Metadata: json.RawMessage(`{"tool_response":"secret"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE invocations SET rowid = ? WHERE id = 'second'`, n); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Run synchronously after the first commit, before the next page starts.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var pages int
+	oldPause, oldRead := prunePause, prunePageRead
+	t.Cleanup(func() { prunePause, prunePageRead = oldPause, oldRead })
+	prunePause = 0
+	prunePageRead = func(string, int64, int64) {
+		pages++
+		if pages == 1 {
+			if err := other.Vacuum(ctx); err != nil {
+				t.Fatalf("vacuum between pages: %v", err)
+			}
+		}
+	}
+
+	_, err = s.PruneResponses(ctx, PruneOptions{Before: time.Now(), MaxInvocationRowID: n, SchemaVersion: v})
+	if !errors.Is(err, ErrRowsRenumbered) {
+		t.Fatalf("prune with a vacuum between pages: %v", err)
+	}
+	if pages != 1 {
+		t.Errorf("%d pages read, want 1", pages)
+	}
+	if _, ok := pruneMeta(t, s, "invocations", "second")["tool_response"]; !ok {
+		t.Error("the page after the vacuum was pruned")
 	}
 }
