@@ -53,6 +53,8 @@ var (
 	spoolMaxBytes int64 = 512 << 20
 	// startDrain starts the drain process. Tests replace it.
 	startDrain = startDrainProcess
+	// Tests can replace an entry between inspection and open.
+	openWaitingCall = os.OpenFile
 )
 
 // spoolEnv are the variables of the hook process that belong to its call. The
@@ -102,6 +104,10 @@ func spoolCall(raw []byte, sourceName string) error {
 			call.Env[name] = v
 		}
 	}
+	return enqueueCall(call)
+}
+
+func enqueueCall(call spooledCall) error {
 	dir := spoolPath()
 	if err := makePrivateDir(dir); err != nil {
 		return missed(missSpoolUnavailable, err)
@@ -351,7 +357,7 @@ func readWaitingCall(path string) ([]byte, error) {
 	if !entry.Mode().IsRegular() {
 		return nil, fmt.Errorf("waiting call %s is not a regular file", path)
 	}
-	f, err := os.Open(path)
+	f, err := openWaitingCall(path, os.O_RDONLY|waitingCallFlags, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +366,7 @@ func readWaitingCall(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !os.SameFile(entry, opened) {
+	if !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
 		return nil, fmt.Errorf("waiting call %s changed while opening", path)
 	}
 	return io.ReadAll(f)

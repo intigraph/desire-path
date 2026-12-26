@@ -25,3 +25,6 @@ func lockFile(f *os.File) (bool, error) {
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
 }
+
+// Windows has no Unix open flags. Check the entry and opened file in readWaitingCall.
+const waitingCallFlags = 0

@@ -501,6 +501,43 @@ func TestARepeatedCallToARemoteStore(t *testing.T) {
 
 // A full folder refuses a new call and counts it; what waits stays. The limit
 // counts the files as they are written, also one that is not complete.
+func TestSpoolPartialByteLimit(t *testing.T) {
+	spoolEnvForTest(t)
+	old := spoolMaxBytes
+	t.Cleanup(func() { spoolMaxBytes = old })
+	if err := makePrivateDir(spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	var partialBytes int64
+	for _, name := range []string{"first", "second", "third"} {
+		if err := writeNew(filepath.Join(spoolPath(), name+spoolNew), []byte(name)); err != nil {
+			t.Fatal(err)
+		}
+		partialBytes += int64(len(name))
+	}
+	// Fix the timestamp so fractional seconds cannot vary the encoded length.
+	call := spooledCall{ID: "incoming", Source: "claude-code", At: time.Now().UTC(), Raw: []byte(failedClaudeCall("incoming"))}
+	data, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := partialBytes + int64(len(data))
+	spoolMaxBytes = limit - 1
+	if err := enqueueCall(call); err == nil || classifyHookErr(err) != missSpoolFull {
+		t.Fatalf("one byte over limit: %v", err)
+	}
+	if st := waiting(t); st.Waiting != 0 || st.bytes != partialBytes {
+		t.Fatalf("after refusal: %+v", st)
+	}
+	spoolMaxBytes = limit
+	if err := enqueueCall(call); err != nil {
+		t.Fatalf("exact fit: %v", err)
+	}
+	if st := waiting(t); st.Waiting != 1 || st.bytes != limit {
+		t.Fatalf("after exact fit: %+v", st)
+	}
+}
+
 func TestAFullSpoolRefusesAndCounts(t *testing.T) {
 	spoolEnvForTest(t)
 	oldFiles, oldBytes := spoolMaxFiles, spoolMaxBytes
