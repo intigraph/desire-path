@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0](https://github.com/intigraph/desire-path/compare/v0.18.0...v0.19.0) (2026-12-26)
+
+
+### Features
+
+* **privacy:** response retention and serve exposure ([0657d04](https://github.com/intigraph/desire-path/commit/0657d040f338700824b6cc99a8ef35ff094ac4b2))
+
+
+### Bug Fixes
+
+* capture and redaction follow-ups ([#120](https://github.com/intigraph/desire-path/issues/120)) ([8c22526](https://github.com/intigraph/desire-path/commit/8c2252637a3694ecb11c05e96eb39f83d732fbb1))
+* **prune:** never drop more response text than the retention asks for ([#122](https://github.com/intigraph/desire-path/issues/122)) ([a1d43c1](https://github.com/intigraph/desire-path/commit/a1d43c1e91e40a472272ead03b22c6fd87f059ca))
+
 ## [0.18.0](https://github.com/intigraph/desire-path/compare/v0.17.1...v0.18.0) (2026-12-25)
 
 
