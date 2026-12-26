@@ -494,3 +494,64 @@ func TestARepeatedCallToARemoteStore(t *testing.T) {
 		t.Fatalf("rows %d, desires %d, waiting %d, %v", len(inv), len(des), waiting(t).Waiting, err)
 	}
 }
+
+// A full folder refuses a new call and counts it; what waits stays. The limit
+// counts the files as they are written, also one that is not complete.
+func TestAFullSpoolRefusesAndCounts(t *testing.T) {
+	spoolEnvForTest(t)
+	oldFiles, oldBytes := spoolMaxFiles, spoolMaxBytes
+	t.Cleanup(func() { spoolMaxFiles, spoolMaxBytes = oldFiles, oldBytes })
+	put := func() {
+		t.Helper()
+		if _, err := runIngestHook(t, "claude-code", failedClaudeCall("t")); err != nil {
+			t.Fatalf("the hook must let the call pass: %v", err)
+		}
+	}
+	put()
+	info, err := os.Stat(filepath.Join(spoolPath(), waiting(t).names[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := info.Size()
+	spoolMaxBytes = 2*size + size/2
+	put()
+	put()
+	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 1 {
+		t.Fatalf("size limit: waiting %d, misses %+v", n, hookMisses(t))
+	}
+	spoolMaxBytes = 3*size + size/2
+	half := filepath.Join(spoolPath(), "9-half"+spoolNew)
+	if err := os.WriteFile(half, make([]byte, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put()
+	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 2 {
+		t.Fatalf("half written file: waiting %d, misses %+v", n, hookMisses(t))
+	}
+	spoolMaxFiles, spoolMaxBytes = 2, oldBytes
+	put()
+	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 3 {
+		t.Fatalf("number limit: waiting %d, misses %+v", n, hookMisses(t))
+	}
+	if n, err := drainNow(t); n != 2 || err != nil {
+		t.Fatalf("drained %d, %v", n, err)
+	}
+}
+
+// The drain does not follow a link in place of the folder either.
+func TestTheDrainRefusesALinkedSpool(t *testing.T) {
+	spoolEnvForTest(t)
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "1-x"+spoolSuffix), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 0 || err == nil {
+		t.Errorf("drained %d, %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "1-x"+spoolSuffix)); err != nil {
+		t.Errorf("a file behind the link is gone: %v", err)
+	}
+}

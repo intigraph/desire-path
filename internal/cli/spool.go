@@ -35,10 +35,6 @@ const (
 	spoolSuffix   = ".call"
 	spoolNew      = ".new" // still being written
 	spoolLockFile = "drain.lock"
-	// Above either limit a new call is missed, so that a store that stays
-	// unusable cannot fill the disk.
-	spoolMaxFiles = 20000
-	spoolMaxBytes = 512 << 20
 	// A call that cannot be stored for this long is given up and counted.
 	spoolMaxAge = 24 * time.Hour
 )
@@ -51,6 +47,10 @@ var (
 	// are pushed when a drain ends, and after an upgrade the next one runs the
 	// new program.
 	drainMaxLinger = time.Minute
+	// Above either limit a new call is missed, so that a store that stays
+	// unusable cannot fill the disk. Files still being written count too.
+	spoolMaxFiles       = 20000
+	spoolMaxBytes int64 = 512 << 20
 	// startDrain starts the drain process. Tests replace it.
 	startDrain = startDrainProcess
 )
@@ -180,18 +180,22 @@ func readSpool(dir string) (SpoolStats, error) {
 		return st, err
 	}
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), spoolSuffix) {
+		complete := strings.HasSuffix(e.Name(), spoolSuffix)
+		if !complete && !strings.HasSuffix(e.Name(), spoolNew) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue // stored meanwhile
 		}
+		st.bytes += info.Size()
+		if !complete {
+			continue
+		}
 		if st.Waiting == 0 {
 			st.OldestSeconds = max(0, time.Since(info.ModTime()).Seconds())
 		}
 		st.Waiting++
-		st.bytes += info.Size()
 		st.names = append(st.names, e.Name())
 	}
 	return st, nil
@@ -205,6 +209,9 @@ func printSpoolText(w io.Writer, st SpoolStats) {
 
 // openDrainLock returns the held lock, or nil when a drain runs already.
 func openDrainLock() (*os.File, error) {
+	if err := makePrivateDir(spoolPath()); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(filepath.Join(spoolPath(), spoolLockFile), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
