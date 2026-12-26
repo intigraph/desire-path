@@ -43,7 +43,7 @@ func TestDrainChangedEntry(t *testing.T) {
 			old := openWaitingCall
 			t.Cleanup(func() { openWaitingCall = old })
 			swapped := false
-			openWaitingCall = func(name string, flags int, mode os.FileMode) (*os.File, error) {
+			openWaitingCall = func(name string) (*os.File, error) {
 				if name == path {
 					if err := os.Rename(path, target); err != nil {
 						t.Fatal(err)
@@ -70,7 +70,7 @@ func TestDrainChangedEntry(t *testing.T) {
 					}
 					swapped = true
 				}
-				return old(name, flags, mode)
+				return old(name)
 			}
 			if n, err := drainNow(t); !swapped || n != 1 || err == nil {
 				t.Fatalf("swapped=%v drained=%d err=%v", swapped, n, err)

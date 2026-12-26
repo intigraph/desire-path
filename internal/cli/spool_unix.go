@@ -23,4 +23,6 @@ func lockFile(f *os.File) (bool, error) {
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // A replacement link or FIFO must not stall the drain before it can stat the file.
-const waitingCallFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+func openSpoolFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}

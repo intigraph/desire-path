@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/server"
 	"github.com/scbrown/desire-path/internal/store"
@@ -625,5 +626,86 @@ func TestTheDrainRefusesALinkedCall(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); err != nil {
 		t.Errorf("refused link removed: %v", err)
+	}
+}
+
+type replacingStore struct {
+	store.Store
+	replace func()
+	outcome string
+}
+
+func (s replacingStore) RecordInvocation(ctx context.Context, inv model.Invocation) error {
+	s.replace()
+	switch s.outcome {
+	case "panic":
+		panic("interrupted write")
+	case "expired", "retry":
+		return fmt.Errorf("store unavailable")
+	}
+	return s.Store.RecordInvocation(ctx, inv)
+}
+
+func TestDrainReplacementDuringStore(t *testing.T) {
+	for _, outcome := range []string{"stored", "panic", "expired", "retry"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			spoolEnvForTest(t)
+			if rel, err := filepath.Rel(os.TempDir(), spoolPath()); err != nil || !filepath.IsLocal(rel) {
+				t.Fatalf("spool escaped temporary directory: %s", spoolPath())
+			}
+			at := time.Now()
+			if outcome == "expired" {
+				at = at.Add(-spoolMaxAge - time.Hour)
+			}
+			call := func(id string) spooledCall {
+				return spooledCall{ID: id, At: at, Source: "claude-code", Raw: []byte(failedClaudeCall(id))}
+			}
+			a := call(uuid.NewString())
+			if err := enqueueCall(a); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(spoolPath(), waiting(t).names[0])
+			b, err := json.Marshal(call("B"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			replace := func() {
+				tmp := filepath.Join(spoolPath(), "replacement.new")
+				if err := writeNew(tmp, b); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tmp, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := store.New(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			src, err := drainOne(&bytes.Buffer{}, replacingStore{s, replace, outcome}, path)
+			if (err != nil) != (outcome == "retry") || (src != "") != (outcome == "stored") {
+				t.Fatalf("source %q, error %v", src, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, b) {
+				t.Fatalf("replacement lost: %v", err)
+			}
+			if outcome == "stored" {
+				if inv, _ := rowsOf(t); len(inv) != 1 || inv[0].ID != a.ID {
+					t.Fatal("expected only A stored")
+				}
+			}
+			if err := enqueueCall(call("ordinary")); err != nil {
+				t.Fatal(err)
+			}
+			want := 2
+			if outcome == "retry" {
+				want++
+			}
+			if n, err := drainNow(t); n != want || err != nil || waiting(t).Waiting != 0 {
+				t.Fatalf("drained %d, err %v", n, err)
+			}
+		})
 	}
 }
