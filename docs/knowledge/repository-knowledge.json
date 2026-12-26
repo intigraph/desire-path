@@ -71,7 +71,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Keep dependencies minimal, use the standard testing package with table-driven cases, and use pure-Go SQLite to preserve builds without CGo.",
-      "source_sha256": "342312ff766bbe6af97df2d815145e10901b267ea4d442776d6d0026355463e1",
+      "source_sha256": "7b4ef610839fbe4f7855069ed4c5e58a305f39488de8288d3858c7ee400e911f",
       "type": "DecisionRecord",
       "properties": {
         "status": "active",
@@ -104,7 +104,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Use the source development instructions for package layout, source plugins, dependency policy and tests.",
-      "source_sha256": "342312ff766bbe6af97df2d815145e10901b267ea4d442776d6d0026355463e1",
+      "source_sha256": "7b4ef610839fbe4f7855069ed4c5e58a305f39488de8288d3858c7ee400e911f",
       "properties": {
         "startHereOrder": 3
       }
