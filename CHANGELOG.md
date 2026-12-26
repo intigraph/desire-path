@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.1](https://github.com/intigraph/desire-path/compare/v0.19.0...v0.19.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **hook:** count unfinished spool bytes and reject linked drain directories ([#124](https://github.com/intigraph/desire-path/issues/124)) ([a9e07b2](https://github.com/intigraph/desire-path/commit/a9e07b277149a93d1d29e331c36707c115ee3f87))
+* **ingest:** mark Claude subagents and allow larger transcript records ([#126](https://github.com/intigraph/desire-path/issues/126)) ([31aec15](https://github.com/intigraph/desire-path/commit/31aec151ea6238f9ceb46c3ad30b69e3a3f1ca1e))
+
 ## [0.19.0](https://github.com/intigraph/desire-path/compare/v0.18.0...v0.19.0) (2026-12-26)
 
 
