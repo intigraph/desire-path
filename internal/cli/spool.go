@@ -33,7 +33,8 @@ import (
 const (
 	spoolDir      = "hook-spool"
 	spoolSuffix   = ".call"
-	spoolNew      = ".new" // still being written
+	spoolRetired  = ".retired" // drain-only, recoverable after interruption
+	spoolNew      = ".new"     // still being written
 	spoolLockFile = "drain.lock"
 	// A call that cannot be stored for this long is given up and counted.
 	spoolMaxAge = 24 * time.Hour
@@ -48,11 +49,13 @@ var (
 	// new program.
 	drainMaxLinger = time.Minute
 	// Above either limit a new call is missed, so that a store that stays
-	// unusable cannot fill the disk. Files still being written count too.
+	// unusable cannot fill the disk. Partial writes count only toward bytes.
 	spoolMaxFiles       = 20000
 	spoolMaxBytes int64 = 512 << 20
 	// startDrain starts the drain process. Tests replace it.
 	startDrain = startDrainProcess
+	// Tests can replace an entry between inspection and open.
+	openWaitingCall = openSpoolFile
 )
 
 // spoolEnv are the variables of the hook process that belong to its call. The
@@ -102,6 +105,10 @@ func spoolCall(raw []byte, sourceName string) error {
 			call.Env[name] = v
 		}
 	}
+	return enqueueCall(call)
+}
+
+func enqueueCall(call spooledCall) error {
 	dir := spoolPath()
 	if err := makePrivateDir(dir); err != nil {
 		return missed(missSpoolUnavailable, err)
@@ -180,7 +187,7 @@ func readSpool(dir string) (SpoolStats, error) {
 		return st, err
 	}
 	for _, e := range entries {
-		complete := strings.HasSuffix(e.Name(), spoolSuffix)
+		complete := strings.HasSuffix(e.Name(), spoolSuffix) || strings.HasSuffix(e.Name(), spoolRetired)
 		if !complete && !strings.HasSuffix(e.Name(), spoolNew) {
 			continue
 		}
@@ -341,18 +348,78 @@ func storeAway(err error) bool {
 	return false
 }
 
-// drainOne stores one call and removes its file. It returns the source of a
-// stored call, "" for one that is not to be stored, and an error when the file
-// stays for another try.
+func freshSpoolName(path, suffix string) string {
+	stamp, _, _ := strings.Cut(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "-")
+	return filepath.Join(filepath.Dir(path), stamp+"-"+uuid.NewString()+suffix)
+}
+
+// retireClaim atomically detaches the current entry before inspecting it.
+// Only the sole drain uses retired names. Never check then unlink a live
+// queue name. If interrupted, readSpool still counts and retries the file.
+func retireClaim(claim string, opened os.FileInfo) error {
+	retired := freshSpoolName(claim, spoolRetired)
+	if err := os.Rename(claim, retired); err != nil {
+		return err
+	}
+	info, err := os.Lstat(retired)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(opened, info) {
+		// A new arrival may already occupy claim. Give the replacement
+		// its own name instead of renaming it back over that arrival.
+		return os.Rename(retired, freshSpoolName(claim, spoolSuffix))
+	}
+	return os.Remove(retired)
+}
+
+// drainOne pins the opened file through storage and cleanup so its identity
+// cannot be reused. A retry leaves the claim in the queue.
 func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, err error) {
-	data, err := os.ReadFile(path)
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !entry.Mode().IsRegular() {
+		return "", fmt.Errorf("waiting call %s is not a regular file", path)
+	}
+	// Windows loads file IDs lazily. Resolve the ID before the open can race.
+	if runtime.GOOS == "windows" && !os.SameFile(entry, entry) {
+		return "", fmt.Errorf("cannot identify waiting call %s", path)
+	}
+	f, err := openWaitingCall(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close() // read-only
+	opened, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return "", fmt.Errorf("waiting call %s changed while opening", path)
+	}
+
+	claim := freshSpoolName(path, spoolSuffix)
+	if err := os.Rename(path, claim); err != nil {
+		return "", err
+	}
+	// A swap before rename moves the replacement instead. Leave it queued.
+	moved, err := os.Lstat(claim)
+	if err != nil {
+		return "", err
+	}
+	if !moved.Mode().IsRegular() || !os.SameFile(opened, moved) {
+		return "", fmt.Errorf("waiting call %s changed while claiming", path)
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return "", err
 	}
 	drop := func(source, reason string, why error) (string, error) {
 		countHookMiss(stderr, source, reason)
 		fmt.Fprintf(stderr, "dp: waiting call not recorded: %v\n", why)
-		return "", os.Remove(path)
+		return "", retireClaim(claim, opened)
 	}
 	var call spooledCall
 	if err := json.Unmarshal(data, &call); err != nil {
@@ -374,20 +441,41 @@ func drainOne(stderr io.Writer, s store.Store, path string) (sourceName string, 
 		return "", err
 	}
 	if !recorded {
-		return "", os.Remove(path)
+		return "", retireClaim(claim, opened)
 	}
-	return call.Source, os.Remove(path)
+	return call.Source, retireClaim(claim, opened)
 }
 
 // removeCutOff removes the files of hooks that ended while they wrote them.
 // Such a hook counted its own miss if its time limit ended it.
 func removeCutOff(stderr io.Writer) {
-	files, _ := filepath.Glob(filepath.Join(spoolPath(), "*"+spoolNew))
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > time.Minute {
-			fmt.Fprintln(stderr, "dp: removed a waiting call that was only half written")
-			_ = os.Remove(f)
+	dir := spoolPath()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "dp: checking partial calls: %v\n", err)
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), spoolNew) {
+			continue
 		}
+		info, err := e.Info()
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) { // a hook may have finished
+				fmt.Fprintf(stderr, "dp: checking partial call: %v\n", err)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || time.Since(info.ModTime()) <= time.Hour {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(stderr, "dp: removing partial call: %v\n", err)
+			}
+			continue
+		}
+		fmt.Fprintln(stderr, "dp: removed a waiting call that was only half written")
 	}
 }
 

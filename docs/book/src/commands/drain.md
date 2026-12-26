@@ -17,3 +17,7 @@ when none is left. You do not normally run it yourself. Run it by hand:
 Only one drain runs at a time; a second one ends at once and stores nothing.
 A drain that a hook started waits up to three seconds for more calls before it
 ends, and for one minute at most.
+
+The drain removes unfinished `.new` files last modified more than an hour ago.
+It refuses symbolic links in place of waiting calls and continues processing
+regular files.

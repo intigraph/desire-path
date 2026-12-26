@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/server"
 	"github.com/scbrown/desire-path/internal/store"
@@ -23,7 +25,11 @@ import (
 // drainSpool itself, and starts counts how often a hook asked for one.
 func spoolEnvForTest(t *testing.T) (codexPayload string, starts *int) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	codexPayload = codexHookEnv(t)
+	if rel, err := filepath.Rel(os.TempDir(), spoolPath()); err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("spool escaped temporary directory: %s", spoolPath())
+	}
 	t.Setenv("DP_HOOK_SPOOL", "1")
 	t.Setenv("DP_HOOK_TIME_LIMIT", "30s")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -387,7 +393,11 @@ func TestTheDrainRemovesHalfWrittenCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	past := time.Now().Add(-time.Hour)
+	recent := time.Now().Add(-30 * time.Minute)
+	if err := os.Chtimes(fresh, recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(old, past, past); err != nil {
 		t.Fatal(err)
 	}
@@ -419,9 +429,7 @@ func TestTheSpoolFolderIsMadePrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := t.TempDir()
-	if err := os.Symlink(other, spoolPath()); err != nil {
-		t.Fatal(err)
-	}
+	spoolSymlink(t, other, spoolPath())
 	if err := spoolCall([]byte(failedClaudeCall("t2")), "claude-code"); err == nil {
 		t.Error("the call was put down behind a link")
 	}
@@ -497,6 +505,43 @@ func TestARepeatedCallToARemoteStore(t *testing.T) {
 
 // A full folder refuses a new call and counts it; what waits stays. The limit
 // counts the files as they are written, also one that is not complete.
+func TestSpoolPartialByteLimit(t *testing.T) {
+	spoolEnvForTest(t)
+	old := spoolMaxBytes
+	t.Cleanup(func() { spoolMaxBytes = old })
+	if err := makePrivateDir(spoolPath()); err != nil {
+		t.Fatal(err)
+	}
+	var partialBytes int64
+	for _, name := range []string{"first", "second", "third"} {
+		if err := writeNew(filepath.Join(spoolPath(), name+spoolNew), []byte(name)); err != nil {
+			t.Fatal(err)
+		}
+		partialBytes += int64(len(name))
+	}
+	// Fix the timestamp so fractional seconds cannot vary the encoded length.
+	call := spooledCall{ID: "incoming", Source: "claude-code", At: time.Now().UTC(), Raw: []byte(failedClaudeCall("incoming"))}
+	data, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := partialBytes + int64(len(data))
+	spoolMaxBytes = limit - 1
+	if err := enqueueCall(call); err == nil || classifyHookErr(err) != missSpoolFull {
+		t.Fatalf("one byte over limit: %v", err)
+	}
+	if st := waiting(t); st.Waiting != 0 || st.bytes != partialBytes {
+		t.Fatalf("after refusal: %+v", st)
+	}
+	spoolMaxBytes = limit
+	if err := enqueueCall(call); err != nil {
+		t.Fatalf("exact fit: %v", err)
+	}
+	if st := waiting(t); st.Waiting != 1 || st.bytes != limit {
+		t.Fatalf("after exact fit: %+v", st)
+	}
+}
+
 func TestAFullSpoolRefusesAndCounts(t *testing.T) {
 	spoolEnvForTest(t)
 	oldFiles, oldBytes := spoolMaxFiles, spoolMaxBytes
@@ -528,13 +573,27 @@ func TestAFullSpoolRefusesAndCounts(t *testing.T) {
 	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 2 {
 		t.Fatalf("half written file: waiting %d, misses %+v", n, hookMisses(t))
 	}
-	spoolMaxFiles, spoolMaxBytes = 2, oldBytes
+	spoolMaxFiles, spoolMaxBytes = 3, oldBytes
 	put()
-	if n := waiting(t).Waiting; n != 2 || hookMisses(t).ByReason[missSpoolFull] != 3 {
+	if n := waiting(t).Waiting; n != 3 || hookMisses(t).ByReason[missSpoolFull] != 2 {
+		t.Fatalf("partial file used a call slot: waiting %d, misses %+v", n, hookMisses(t))
+	}
+	put()
+	if n := waiting(t).Waiting; n != 3 || hookMisses(t).ByReason[missSpoolFull] != 3 {
 		t.Fatalf("number limit: waiting %d, misses %+v", n, hookMisses(t))
 	}
-	if n, err := drainNow(t); n != 2 || err != nil {
+	if n, err := drainNow(t); n != 3 || err != nil {
 		t.Fatalf("drained %d, %v", n, err)
+	}
+}
+
+func spoolSymlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		if symlinkPrivilegeMissing(err) {
+			t.Skip("creating symlinks requires Windows Developer Mode or privilege")
+		}
+		t.Fatal(err)
 	}
 }
 
@@ -545,13 +604,203 @@ func TestTheDrainRefusesALinkedSpool(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "1-x"+spoolSuffix), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(other, spoolPath()); err != nil {
-		t.Fatal(err)
-	}
+	spoolSymlink(t, other, spoolPath())
 	if n, err := drainNow(t); n != 0 || err == nil {
 		t.Errorf("drained %d, %v", n, err)
 	}
 	if _, err := os.Stat(filepath.Join(other, "1-x"+spoolSuffix)); err != nil {
 		t.Errorf("a file behind the link is gone: %v", err)
+	}
+}
+
+func TestTheDrainRefusesALinkedCall(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := spoolCall([]byte(failedClaudeCall("linked")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(spoolPath(), waiting(t).names[0])
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	spoolSymlink(t, target, path)
+	if err := spoolCall([]byte(failedClaudeCall("regular")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := drainNow(t); n != 1 || err == nil {
+		t.Errorf("drained %d, %v, want one regular call and a link error", n, err)
+	}
+	if inv, _ := rowsOf(t); len(inv) != 1 {
+		t.Errorf("stored %d calls, want 1", len(inv))
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("refused link removed: %v", err)
+	}
+}
+
+type replacingStore struct {
+	store.Store
+	replace func()
+	outcome string
+}
+
+func (s replacingStore) RecordInvocation(ctx context.Context, inv model.Invocation) error {
+	s.replace()
+	switch s.outcome {
+	case "panic":
+		panic("interrupted write")
+	case "expired", "retry":
+		return fmt.Errorf("store unavailable")
+	}
+	return s.Store.RecordInvocation(ctx, inv)
+}
+
+func TestDrainReplacementDuringStore(t *testing.T) {
+	for _, outcome := range []string{"stored", "panic", "expired", "retry"} {
+		t.Run(outcome, func(t *testing.T) {
+			spoolEnvForTest(t)
+			at := time.Now()
+			if outcome == "expired" {
+				at = at.Add(-spoolMaxAge - time.Hour)
+			}
+			call := func(id string) spooledCall {
+				return spooledCall{ID: id, At: at, Source: "claude-code", Raw: []byte(failedClaudeCall(id))}
+			}
+			a := call(uuid.NewString())
+			if err := enqueueCall(a); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(spoolPath(), waiting(t).names[0])
+			b, err := json.Marshal(call("B"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			replace := func() {
+				tmp := filepath.Join(spoolPath(), "replacement.new")
+				if err := writeNew(tmp, b); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tmp, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := store.New(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			src, err := drainOne(&bytes.Buffer{}, replacingStore{s, replace, outcome}, path)
+			if (err != nil) != (outcome == "retry") || (src != "") != (outcome == "stored") {
+				t.Fatalf("source %q, error %v", src, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, b) {
+				t.Fatalf("replacement lost: %v", err)
+			}
+			if outcome == "stored" {
+				if inv, _ := rowsOf(t); len(inv) != 1 || inv[0].ID != a.ID {
+					t.Fatal("expected only A stored")
+				}
+			}
+			if err := enqueueCall(call("ordinary")); err != nil {
+				t.Fatal(err)
+			}
+			want := 2
+			if outcome == "retry" {
+				want++
+			}
+			if n, err := drainNow(t); n != want || err != nil || waiting(t).Waiting != 0 {
+				t.Fatalf("drained %d, err %v", n, err)
+			}
+		})
+	}
+}
+
+func TestDrainLiveClaimReplacement(t *testing.T) {
+	for _, outcome := range []string{"stored", "panic", "expired"} {
+		t.Run(outcome, func(t *testing.T) {
+			spoolEnvForTest(t)
+			a := spooledCall{ID: uuid.NewString(), Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("A"))}
+			if outcome == "expired" {
+				a.At = a.At.Add(-spoolMaxAge - time.Hour)
+			}
+			if err := enqueueCall(a); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(spoolPath(), waiting(t).names[0])
+			bID := uuid.NewString()
+			b, err := json.Marshal(spooledCall{ID: bID, Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("B"))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replace := func() {
+				names := waiting(t).names
+				if len(names) != 1 || filepath.Join(spoolPath(), names[0]) == path {
+					t.Fatalf("expected one live claim, got %v", names)
+				}
+				tmp := filepath.Join(spoolPath(), "replacement.new")
+				if err := writeNew(tmp, b); err != nil {
+					t.Fatal(err)
+				}
+				claim := filepath.Join(spoolPath(), names[0])
+				if runtime.GOOS == "windows" {
+					// Windows may refuse to overwrite an open destination.
+					if err := os.Rename(claim, filepath.Join(t.TempDir(), "original")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Rename(tmp, claim); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := store.New(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			src, err := drainOne(&bytes.Buffer{}, replacingStore{s, replace, outcome}, path)
+			if err != nil || (src != "") != (outcome == "stored") {
+				t.Fatalf("source %q, error %v", src, err)
+			}
+			names := waiting(t).names
+			if len(names) != 1 {
+				t.Fatalf("expected B waiting after cleanup, got %v", names)
+			}
+			if got, err := os.ReadFile(filepath.Join(spoolPath(), names[0])); err != nil || !bytes.Equal(got, b) {
+				t.Fatalf("replacement changed: %v", err)
+			}
+			if n, err := drainNow(t); err != nil || n != 1 || waiting(t).Waiting != 0 {
+				t.Fatalf("drained %d, err %v", n, err)
+			}
+			counts := map[string]int{}
+			inv, _ := rowsOf(t)
+			for _, row := range inv {
+				counts[row.ID]++
+			}
+			wantA := 0
+			if outcome == "stored" {
+				wantA = 1
+			}
+			if counts[a.ID] != wantA || counts[bID] != 1 || len(inv) != wantA+1 {
+				t.Fatalf("unexpected stored calls %v", counts)
+			}
+		})
+	}
+}
+
+func TestDrainInterruptedRetirement(t *testing.T) {
+	spoolEnvForTest(t)
+	if err := spoolCall([]byte(failedClaudeCall("interrupted")), "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	before := waiting(t)
+	path := filepath.Join(spoolPath(), before.names[0])
+	if err := os.Rename(path, freshSpoolName(path, spoolRetired)); err != nil {
+		t.Fatal(err)
+	}
+	if st := waiting(t); st.Waiting != 1 || st.bytes != before.bytes {
+		t.Fatalf("interrupted cleanup changed accounting: %+v", st)
+	}
+	if n, err := drainNow(t); err != nil || n != 1 || waiting(t).Waiting != 0 {
+		t.Fatalf("drained %d, err %v", n, err)
 	}
 }
