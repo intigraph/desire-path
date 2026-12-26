@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/scbrown/desire-path/internal/metrics"
 )
 
 // TestMain isolates HOME for every test in this package.
@@ -36,6 +38,11 @@ func TestMain(m *testing.M) {
 	// HOME itself must be the directory, not a subdirectory named HOME.
 	if err := os.Setenv("HOME", home); err != nil {
 		panic("cannot isolate HOME: " + err.Error())
+	}
+	// An ingest pushes to the gateway the environment names, which an isolated
+	// HOME does not change. A test that needs a gateway starts its own server.
+	for _, key := range []string{metrics.EnvVar, metrics.EnvPasswordFile} {
+		os.Unsetenv(key)
 	}
 	// dbPath took its default from the real HOME before this ran.
 	dbPath = filepath.Join(home, ".dp", "desires.db")
