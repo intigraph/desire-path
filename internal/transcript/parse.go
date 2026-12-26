@@ -252,7 +252,7 @@ func enrichStepError(step *Step, toolResults map[string]*event) {
 func readEvents(r io.Reader) ([]event, error) {
 	scanner := bufio.NewScanner(r)
 	// Allow large lines (transcripts can have big tool outputs).
-	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxLine)
 
 	var events []event
 	lineNum := 0

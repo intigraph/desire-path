@@ -222,3 +222,28 @@ func TestCursorIsPrivateSmallAndExpires(t *testing.T) {
 		t.Errorf("cursor mode %v", info.Mode())
 	}
 }
+
+func TestLocateAfterLargeRewrite(t *testing.T) {
+	for _, size := range []int{1024, 11 << 20} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			path, dir := filepath.Join(t.TempDir(), "s.jsonl"), t.TempDir()
+			write(t, path, line(markHuman, "", 0)+line(markTool, "before", 1))
+			agree(t, path, "before", dir)
+
+			// Replace the transcript with out-of-order prompts and a tool result.
+			result := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"` + strings.Repeat("x", size) + `"}]}}` + "\n"
+			write(t, path, line(markHuman, "", 3)+line(markHuman, "", 2)+result)
+			for i, id := range []string{"after", "later"} {
+				appendTo(t, path, line(markTool, id, 4+i))
+				got, ok, err := Locate(path, id, dir)
+				want := Position{"sess", 1, i, i + 1}
+				if err != nil || !ok || got != want {
+					t.Errorf("Locate(%s) = %+v %v %v, want %+v", id, got, ok, err, want)
+				}
+			}
+			if pos, ok := reference(t, path, "later"); !ok || pos != (Position{"sess", 1, 1, 2}) {
+				t.Fatalf("full parse disagrees: %+v, found %v", pos, ok)
+			}
+		})
+	}
+}

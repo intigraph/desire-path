@@ -286,6 +286,13 @@ func enrichTurnContext(s store.Store, inv *model.Invocation, fields *source.Fiel
 		}
 		return turnContext{}
 	}
+	// A child can run across parent turns. Mark it without inventing a
+	// position or queuing a lookup in the parent transcript. Turn reports
+	// include only positive lengths.
+	if inv.Source == "claude-code" && strings.TrimSpace(extraString(fields.Extra, "agent_id")) != "" {
+		inv.TurnID = "subagent"
+		return turnContext{}
+	}
 	if t.path == "" || t.toolUseID == "" {
 		return t
 	}
