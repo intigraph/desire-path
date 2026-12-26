@@ -719,7 +719,7 @@ func TestDrainLiveClaimReplacement(t *testing.T) {
 	for _, outcome := range []string{"stored", "panic", "expired"} {
 		t.Run(outcome, func(t *testing.T) {
 			spoolEnvForTest(t)
-			a := spooledCall{ID: "A", Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("A"))}
+			a := spooledCall{ID: uuid.NewString(), Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("A"))}
 			if outcome == "expired" {
 				a.At = a.At.Add(-spoolMaxAge - time.Hour)
 			}
@@ -727,7 +727,8 @@ func TestDrainLiveClaimReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(spoolPath(), waiting(t).names[0])
-			b, err := json.Marshal(spooledCall{ID: "B", Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("B"))})
+			bID := uuid.NewString()
+			b, err := json.Marshal(spooledCall{ID: bID, Source: "claude-code", At: time.Now(), Raw: []byte(failedClaudeCall("B"))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -779,7 +780,7 @@ func TestDrainLiveClaimReplacement(t *testing.T) {
 			if outcome == "stored" {
 				wantA = 1
 			}
-			if counts["A"] != wantA || counts["B"] != 1 || len(inv) != wantA+1 {
+			if counts[a.ID] != wantA || counts[bID] != 1 || len(inv) != wantA+1 {
 				t.Fatalf("unexpected stored calls %v", counts)
 			}
 		})
