@@ -892,3 +892,26 @@ func TestQuipuReviewRemainsOptIn(t *testing.T) {
 		t.Fatal("disabled path changed existing behavior")
 	}
 }
+
+func TestClaudeSubagentTurnMarker(t *testing.T) {
+	for _, tc := range []struct{ name, extra, want string }{
+		{"child", `,"agent_id":"worker-1"`, "subagent"},
+		{"main", "", ""},
+		{"empty", `,"agent_id":""`, ""},
+		{"blank", `,"agent_id":" "`, ""},
+		{"invalid", `,"agent_id":17`, ""},
+		{"nested", `,"tool_input":{"agent_id":"child"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &fakeStore{}
+			raw := []byte(`{"hook_event_name":"PostToolUse","session_id":"sess","tool_name":"Read","tool_use_id":"call"` + tc.extra + "}")
+			if _, err := Ingest(t.Context(), s, raw, "claude-code"); err != nil {
+				t.Fatal(err)
+			}
+			got := s.recorded[0]
+			if got.TurnID != tc.want || got.TurnLength != 0 || got.TurnSequence != 0 {
+				t.Fatalf("stored turn %q length %d sequence %d, want %q with zero length and sequence", got.TurnID, got.TurnLength, got.TurnSequence, tc.want)
+			}
+		})
+	}
+}
