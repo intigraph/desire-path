@@ -4,6 +4,7 @@ package integration
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 // hookProcessMargin is the slack a whole dp process may take past its hook
@@ -118,6 +121,7 @@ func TestHookTimeLimitCodexSlowRemoteConfigured(t *testing.T) {
 // The fast path still records normally and counts nothing.
 func TestHookTimeLimitFastPathRecords(t *testing.T) {
 	e := newEnv(t)
+	e.createStore()
 	out, stderr, err := e.run(claudeHookPayload(t), "ingest", "--source", "claude-code")
 	if err != nil || out != "" {
 		t.Fatalf("err=%v stdout=%q stderr=%q", err, out, stderr)
@@ -161,5 +165,110 @@ func TestHookTimeLimitSlowManualPipeIsNotAHook(t *testing.T) {
 	st := e.hookMisses()
 	if st.TotalDesires != 1 || st.HookMisses.Total != 0 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// createStore is what a new install does before its first hook (dp init, dp
+// migrate or any ordinary command): a hook never creates the store itself.
+func (e *dpEnv) createStore() {
+	e.t.Helper()
+	e.mustRun(nil, "migrate")
+}
+
+// A new install whose first hooks come before any ordinary command: each hook
+// exits 0 within its limit, counts store_migrating and creates nothing. One
+// ordinary command creates the store, and every hook after it records.
+func TestHookOnANewStoreCountsAMissAndCreatesNothing(t *testing.T) {
+	e := newEnv(t)
+	for range 3 {
+		started := time.Now()
+		out, stderr, err := e.run(claudeHookPayload(t), "ingest", "--source", "claude-code")
+		if took := time.Since(started); took > time.Second+hookProcessMargin {
+			t.Fatalf("hook held the call for %v", took)
+		}
+		if err != nil || out != "" {
+			t.Fatalf("hook must exit 0 with no stdout: err=%v stdout=%q stderr=%q", err, out, stderr)
+		}
+		if !strings.Contains(stderr, "dp migrate") {
+			t.Fatalf("the miss does not say how to create the store: %q", stderr)
+		}
+		if _, err := os.Stat(e.dbPath); !os.IsNotExist(err) {
+			t.Fatalf("the hook created the store: %v", err)
+		}
+	}
+	st := e.hookMisses() // dp stats: the ordinary command that creates it
+	if st.TotalDesires != 0 || st.HookMisses.Total != 3 || st.HookMisses.ByReason["store_migrating"] != 3 {
+		t.Fatalf("stats = %+v", st)
+	}
+	for range 2 {
+		e.mustRun(claudeHookPayload(t), "ingest", "--source", "claude-code")
+	}
+	st = e.hookMisses()
+	if st.TotalDesires != 2 || st.HookMisses.Total != 3 {
+		t.Fatalf("after the store was created: %+v", st)
+	}
+}
+
+// The upgrade path, end to end on the binary: after an upgrade that adds a
+// migration every hook passes within its limit and records nothing, dp
+// stats says the store needs a migration and how many calls were missed,
+// and after dp migrate the hooks record again.
+func TestUpgradeWithAMigrationIsVisibleAndFixedByDpMigrate(t *testing.T) {
+	e := newEnv(t)
+	e.createStore()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE schema_version SET version = version - 1`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	before, _ := os.ReadFile(e.dbPath)
+
+	paveCorrect := []byte(`{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"false"},"error":"exit 1"}`)
+	for _, call := range []struct {
+		stdin []byte
+		args  []string
+	}{
+		{claudeHookPayload(t), []string{"ingest", "--source", "claude-code"}},
+		{claudeHookPayload(t), []string{"ingest", "--source", "claude-code"}},
+		{paveCorrect, []string{"pave-correct"}},
+		{paveCorrect, []string{"pave-check"}},
+	} {
+		started := time.Now()
+		out, stderr, err := e.run(call.stdin, call.args...)
+		if took := time.Since(started); took > time.Second+hookProcessMargin {
+			t.Fatalf("%v held the call for %v", call.args, took)
+		}
+		if err != nil || out != "" {
+			t.Fatalf("%v must exit 0 with no stdout: err=%v stdout=%q stderr=%q", call.args, err, out, stderr)
+		}
+	}
+	if after, _ := os.ReadFile(e.dbPath); !bytes.Equal(before, after) {
+		t.Fatal("a hook changed the store")
+	}
+
+	out, _ := e.mustRun(nil, "stats")
+	for _, want := range []string{"Store needs migration", "2 calls missed as store_migrating", "Remedy: run dp migrate."} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("dp stats does not say %q:\n%s", want, out)
+		}
+	}
+	out, _ = e.mustRun(nil, "migrate")
+	if !strings.Contains(out, "->") {
+		t.Fatalf("dp migrate: %q", out)
+	}
+	if out, _ = e.mustRun(nil, "migrate"); !strings.Contains(out, "is current") {
+		t.Fatalf("dp migrate again: %q", out)
+	}
+	e.mustRun(claudeHookPayload(t), "ingest", "--source", "claude-code")
+	st := e.hookMisses()
+	if st.HookMisses.Total != 2 {
+		t.Fatalf("after dp migrate: %+v", st)
+	}
+	out, _ = e.mustRun(nil, "export", "--type", "invocations")
+	if strings.Count(out, `"tool_name"`) != 1 {
+		t.Fatalf("after dp migrate the hook did not record:\n%s", out)
 	}
 }

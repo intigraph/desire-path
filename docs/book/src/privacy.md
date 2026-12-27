@@ -16,8 +16,29 @@ keeps, and who can read it.
 | `desires.tool_input`, `desires.error` | Input and error text | Failed calls |
 | `recoveries.tool_input` | The corrected input | A success that follows a failure |
 
-Nothing is deleted after a time: dp has no retention setting for stored
-text. Rows are kept until you remove the database.
+## Retention
+
+By default nothing is deleted after a time: rows and their text are kept
+until you remove the database. `response_retention_days` sets how many days
+of response text [`dp prune`](commands/prune.md) keeps. It is **off by
+default** (`0`, keep for good); **30 days** is the recommended value when you
+turn it on. A prune drops the response text (`tool_response` and its copies
+in metadata) of invocations, and of desires, older than that, and keeps the
+row, its sizes (`tool_response_bytes`, ...) and every count:
+
+```bash
+dp config response_retention_days 30
+dp entity-use --jobs <job-record-dir> > entity-use.tsv   # first, when enabled
+dp prune --vacuum
+```
+
+Pruning runs only in that command, never in a hook. When the entity-use
+export is enabled it reads these responses, so it must run first: `dp prune`
+refuses, and drops nothing, until a finished export has read up to the
+cutoff, and leaves alone every invocation written after that export started.
+It reports the rows touched and the bytes before and after; the file only
+shrinks with `--vacuum`. The input kept on desires and recoveries, and error
+text, are not pruned.
 
 ## No-store tools
 
@@ -112,6 +133,9 @@ authentication** and no TLS.
 | `GET /api/v1/aliases`, `/aliases/rules`, `/aliases/{from}` | Aliases |
 | `POST /api/v1/ingest?source=`, `/desires`, `/invocations`, `/aliases`, `/recoveries/detect` | Write to the store |
 | `DELETE /api/v1/aliases/{from}` | Delete an alias |
+
+No route prunes or vacuums the store: retention runs only through `dp prune`
+on the host that holds the database.
 
 Anyone who can reach the port can read the stored text and write rows. So
 `dp serve` listens on **`127.0.0.1:7273`** by default, reachable only from the

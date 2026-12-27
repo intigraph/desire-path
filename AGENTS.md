@@ -175,6 +175,7 @@ func TestSomething(t *testing.T) {
 
 - Test files live next to the code they test: `store/sqlite_test.go`
 - Use `t.TempDir()` for any file/DB operations in tests.
+- A package whose tests can reach `internal/metrics` clears `DESIRE_PATH_METRICS_PUSHGATEWAY` and `DESIRE_PATH_METRICS_PASSWORD_FILE` in `TestMain`. An isolated HOME does not stop a push. A test that needs a gateway starts its own `httptest` server and sets the variable with `t.Setenv`.
 
 ## Dependencies
 
@@ -233,7 +234,7 @@ The `default_format` config key can set JSON as default output; the `--json` fla
 
 ### Configuration
 
-`dp config` manages settings in `~/.dp/config.toml` via the `internal/config` package. Valid keys: `db_path`, `default_source`, `known_tools`, `default_format`. The root command's `PersistentPreRun` loads config and applies defaults for `--db` and `--json` flags.
+`dp config` manages settings in `~/.dp/config.toml` via the `internal/config` package. Valid keys include `db_path`, `default_source`, `known_tools`, `default_format`, `no_store`, `no_store_defaults` and `response_retention_days`. The root command's `PersistentPreRun` loads config and applies defaults for `--db` and `--json` flags.
 
 ## Source Plugins
 
@@ -322,6 +323,26 @@ Cross-platform releases are configured via `.goreleaser.yml` (linux, darwin, win
 `TestPrimeGeneratedCopiesCurrent` enforces equality in the existing unit-test CI.
 Prime uses a separate read-only bounded path: local file metadata, or one remote
 statistics GET. It must never initialize SQLite, migrate config, or install hooks.
+
+### Response retention
+
+`dp prune` (`internal/cli/prune.go`, `store.PruneResponses`) drops response
+text (`store.ResponseKeys`) from invocations' and desires' metadata older than
+`response_retention_days` (0, the default, keeps it), leaving `<key>_bytes`
+and `response_pruned`. It uses existing columns only: no migration. It never
+runs in a hook. When `[entity_use]` is enabled it requires the export mark
+`<db>.entity-use.json`, which a finished `dp entity-use` writes, to reach the
+cutoff, and leaves invocations past the mark's rowid alone. It walks each
+table by rowid range (`prunePage` rowids a page, up to `max(rowid)`), never by
+matching rows, so a page reads at most 500 rows even when none match; each page
+is read and rewritten in one `BEGIN IMMEDIATE` transaction, with `prunePause`
+(50 ms) between pages so waiting hooks get the lock. `--dry-run` walks the same
+pages through `store.NewReadOnly`: it never creates, migrates or writes the
+database. `--vacuum` is separate and explicit. `VACUUM` may renumber rows, so it
+first removes the export mark, and the mark carries SQLite's `schema_version`
+(every `VACUUM` increments it), checked under each page's lock. Retention is at
+most `config.MaxResponseRetentionDays`; compute the cutoff with `pruneCutoff`,
+never as a `time.Duration`, which overflows past 106751 days.
 
 ### Signpost event retention
 

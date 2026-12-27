@@ -17,6 +17,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/scbrown/desire-path/internal/metrics"
 )
 
 // dpBin holds the path to the compiled dp binary, set once in TestMain.
@@ -24,6 +26,13 @@ var dpBin string
 
 // TestMain builds the dp binary and runs all integration tests.
 func TestMain(m *testing.M) {
+	// Every dp process started here inherits this environment, and an ingest
+	// pushes to the gateway it names. A test that needs a gateway starts its own
+	// server.
+	for _, key := range []string{metrics.EnvVar, metrics.EnvPasswordFile} {
+		os.Unsetenv(key)
+	}
+
 	tmp, err := os.MkdirTemp("", "dp-integration-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "integration: create temp dir: %v\n", err)

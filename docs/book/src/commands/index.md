@@ -10,6 +10,9 @@ Commands for capturing tool call data from AI coding tools.
 - **record** - Deprecated compatibility entrypoint; use ingest
 - **ingest** - Ingest tool call data from a source plugin
 - **init** - Set up integration with AI coding tools
+- **[migrate](migrate.md)** - Create the local store or bring it to the current schema
+- **[prune](prune.md)** - Drop stored response text older than the retention
+- **[drain](drain.md)** - Store the tool calls that hooks have put down
 
 ### Orientation
 
@@ -46,6 +49,8 @@ Commands for managing configuration.
 | record | Deprecated compatibility entrypoint; use ingest |
 | ingest | Ingest tool call data from a source plugin |
 | init | Set up integration with AI coding tools |
+| migrate | Create the local store or bring it to the current schema |
+| prune | Drop stored response text older than the retention |
 | list | List recent desires |
 | paths | Show aggregated paths ranked by frequency |
 | inspect | Show detailed view of a specific desire path |

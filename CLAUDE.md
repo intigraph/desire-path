@@ -44,7 +44,11 @@ This project integrates with Claude Code via `PostToolUseFailure` hooks. To test
   }
 }
 ```
-3. Trigger a tool failure in Claude Code, then check: `./dp list`
+3. Run `./dp migrate` once: hooks never create or migrate the store; `dp init`,
+   `dp migrate` and ordinary non-hook commands do. After an upgrade with a new
+   migration, run `dp migrate` (or any ordinary command) once; until then calls
+   are counted as `store_migrating` misses
+4. Trigger a tool failure in Claude Code, then check: `./dp list`
 
 ## Commit Style
 

@@ -23,8 +23,8 @@
       "kind": "interface",
       "source": "internal/cli/root.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fcli%2Froot.go",
-      "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection.",
-      "source_sha256": "a278c0e2bb99179e7a5ba07e127d4ca541af0517f59e0b5dc12012a95b00697f",
+      "summary": "The dp command defines its Cobra root, database and JSON output flags, and configuration-driven store selection, including the hook's store open that never creates or migrates the store.",
+      "source_sha256": "9f7caa1565b7774053f4f146b22b8f9cd858d1663e8fa366195e768e276ef5f0",
       "properties": {
         "interfaceKind": "CLI",
         "publicName": "dp --db, --json and command tree"
@@ -34,8 +34,8 @@
       "kind": "interface",
       "source": "internal/config/config.go",
       "subject": "http://aegis.gastown.local/ontology/code/desire-path/internal%2Fconfig%2Fconfig.go",
-      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules and the hook time limit; legacy JSON loading is handled separately.",
-      "source_sha256": "5f83a1b3b564227bb8c8ade496cee414bf0f866b7efa08f9f2661eb4e7d83bd5",
+      "summary": "Configuration uses config.toml with explicit valid keys for database, source, known tools, output, store selection, no-store privacy rules, response retention, the hook time limit and the hook spool. Set response_retention_days to 1 through 36500 days or 0 to keep responses indefinitely. Legacy JSON loading is handled separately.",
+      "source_sha256": "7afa50f9ca7990b7dee6c0ec26f94882406632d144c8b069201a6c09e5431f2d",
       "properties": {
         "interfaceKind": "file-format",
         "publicName": "config.toml and legacy JSON configuration"
@@ -71,7 +71,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Keep dependencies minimal, use the standard testing package with table-driven cases, and use pure-Go SQLite to preserve builds without CGo.",
-      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
+      "source_sha256": "9d7735a0618d49e6317563d6a7f1345f84471e9649b36cddd3f1dde3bf9be58a",
       "type": "DecisionRecord",
       "properties": {
         "status": "active",
@@ -94,7 +94,7 @@
       "source": "docs/book/src/configuration.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/docs%2Fbook%2Fsrc%2Fconfiguration.md",
       "summary": "Read configuration and per-command overrides before selecting a persistent database or changing capture defaults.",
-      "source_sha256": "d1f6c4b43072d6c858beab7a5665167813f4714ff078a2cd12e6572010fc890d",
+      "source_sha256": "53fb6ec8abe8db0b60d2502b6c5160e30c5b0e6b878d88d2b45eb26bfd536ed8",
       "properties": {
         "startHereOrder": 2
       }
@@ -104,7 +104,7 @@
       "source": "AGENTS.md",
       "subject": "http://aegis.gastown.local/ontology/doc/desire-path/AGENTS.md",
       "summary": "Use the source development instructions for package layout, source plugins, dependency policy and tests.",
-      "source_sha256": "80d3f35d27059b74559448af01c76b0ca7cdbc543bf19d6f63d984e438b36eba",
+      "source_sha256": "9d7735a0618d49e6317563d6a7f1345f84471e9649b36cddd3f1dde3bf9be58a",
       "properties": {
         "startHereOrder": 3
       }

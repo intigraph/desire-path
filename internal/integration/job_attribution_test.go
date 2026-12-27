@@ -31,6 +31,7 @@ write_tools = ["*import*"]
 	}
 	read := []byte(`{"tool_name":"mcp__quipu__quipu_search","session_id":"job-session","hook_event_name":"PostToolUse","tool_use_id":"t1","tool_input":{"query":"desire path"},"tool_response":[{"type":"text","text":"ok"}]}`)
 	write := []byte(`{"tool_name":"mcp__quipu__quipu_import","session_id":"job-session","hook_event_name":"PostToolUse","tool_use_id":"t2","tool_input":{"turtle":"synthetic-write-body"},"tool_response":"ok"}`)
+	e.createStore()
 	e.mustRun(read, "ingest", "--source", "claude-code")
 	e.mustRun(write, "ingest", "--source", "claude-code")
 	out, _ := e.mustRun(nil, "export", "--type", "invocations")

@@ -3,14 +3,17 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -339,7 +342,7 @@ func TestHookCountsAPartlyWrittenRecordAsPartial(t *testing.T) {
 
 	var stderr bytes.Buffer
 	err = runHook(&stderr, "codex", 200*time.Millisecond, true, func(h *hookRun) error {
-		_, err := ingest.IngestFields(context.Background(), invocationWatch{Store: slow, h: h}, fields, "codex")
+		_, err := ingest.IngestFields(ingest.OnInvocationStored(context.Background(), h.markInvocationStored), slow, fields, "codex")
 		return err
 	})
 	if err != nil {
@@ -388,9 +391,11 @@ func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 	}
 }
 
-// Credential redaction runs inside the hook, so a slow redaction pass counts
-// against the one total limit: the call passes within the limit, nothing is
-// written to stdout, no row is stored, and the miss is counted as a timeout.
+// Credential redaction runs inside the hook (inside ingest.IngestFields,
+// before the write; the ingest package's tests prove that part), so a slow
+// redaction pass counts against the one total limit: the call passes within
+// the limit, nothing is written to stdout, no row is stored, and the miss is
+// counted as a timeout.
 func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	codexHookEnv(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", "/work")
@@ -399,14 +404,15 @@ func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	// limit: the abandoned run must not write into the test's directory
 	// while it is being removed.
 	entered := make(chan struct{}, 1)
-	restore := ingest.SetRedactionStall(func() {
+	oldIngest := ingestFields
+	ingestFields = func(context.Context, store.Store, *source.Fields, string) (model.Invocation, error) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
 		select {}
-	})
-	defer restore()
+	}
+	defer func() { ingestFields = oldIngest }()
 
 	started := time.Now()
 	out, err := runIngestHook(t, "claude-code", claudeHookPayload)
@@ -434,5 +440,167 @@ func TestHookLimitCoversASlowRedaction(t *testing.T) {
 	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("a call cut off before redaction finished was stored: rows=%+v err=%v", rows, err)
+	}
+}
+
+// A hook on a store that does not exist yet, or needs a migration, returns
+// within its limit, counts store_migrating, stores nothing and leaves the
+// store as it was. The next ordinary command creates or migrates it, and the
+// next hook records.
+func TestHookNeverCreatesOrMigratesTheStore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"missing", func(t *testing.T) {
+			if err := os.Remove(dbPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"older schema", func(t *testing.T) {
+			db, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`UPDATE schema_version SET version = version - 1`); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexHookEnv(t)
+			t.Setenv("CLAUDE_PROJECT_DIR", "/work")
+			t.Setenv("DP_HOOK_TIME_LIMIT", "300ms")
+			tc.setup(t)
+			before, _ := os.ReadFile(dbPath)
+
+			started := time.Now()
+			out, err := runIngestHook(t, "claude-code", claudeHookPayload)
+			if took := time.Since(started); took > 300*time.Millisecond+hookTestMargin {
+				t.Fatalf("hook held the call for %v", took)
+			}
+			if err != nil || out != "" {
+				t.Fatalf("hook must exit 0 with no stdout: err=%v stdout=%q", err, out)
+			}
+			if st := hookMisses(t); st.Total != 1 || st.ByReason[missStoreMigrating] != 1 {
+				t.Fatalf("misses = %+v", st)
+			}
+			if _, err := os.Stat(dbPath); tc.name == "missing" && err == nil {
+				t.Fatal("the hook created the store")
+			}
+			after, _ := os.ReadFile(dbPath)
+			if !bytes.Equal(before, after) {
+				t.Fatal("the hook changed the store")
+			}
+
+			// The next ordinary command creates or migrates the store.
+			s, err := store.New(dbPath)
+			if err != nil {
+				t.Fatalf("store not openable after the hook: %v", err)
+			}
+			rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+			s.Close()
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("the missed hook stored %d rows, %v", len(rows), err)
+			}
+			if _, err := runIngestHook(t, "claude-code", claudeHookPayload); err != nil {
+				t.Fatal(err)
+			}
+			s, err = store.New(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{}); err != nil || len(rows) != 1 {
+				t.Fatalf("next hook after the migration: %d rows, %v", len(rows), err)
+			}
+			if st := hookMisses(t); st.Total != 1 {
+				t.Fatalf("misses after the migration = %+v", st)
+			}
+		})
+	}
+}
+
+// The harness may write a call to its transcript only after the hook has run.
+// The hook must leave that row for a later call to fill in, so it must hand
+// ingest the real store and not one that hides FillTurn.
+func TestClaudeHookFillsInALateTurn(t *testing.T) {
+	codexHookEnv(t)
+	t.Setenv("DP_HOOK_TIME_LIMIT", "30s")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	user := `{"type":"user","uuid":"u1","sessionId":"s1","timestamp":"2026-01-15T10:00:00Z","message":{"role":"user","content":"go"}}` + "\n"
+	call := func(id, parent string) string {
+		return `{"type":"assistant","uuid":"a-` + id + `","parentUuid":"` + parent + `","sessionId":"s1","timestamp":"2026-01-15T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"` + id + `","name":"Read","input":{}}]}}` + "\n"
+	}
+	hook := func(id string) {
+		t.Helper()
+		payload := `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Read","tool_use_id":"` + id + `","transcript_path":"` + path + `","tool_input":{},"tool_response":"ok"}`
+		if _, err := runIngestHook(t, "claude-code", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(user)
+	hook("t1") // not in the transcript yet
+	write(user + call("t1", "u1") + call("t2", "a-t1"))
+	hook("t2")
+
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %d, err = %v", len(rows), err)
+	}
+	for _, r := range rows {
+		if r.TurnID == "" {
+			t.Errorf("a row was left without its turn: %+v", r)
+		}
+	}
+}
+
+// The input of a Quipu read is kept in a local store only. The hook must not
+// make a remote store look like a local one.
+func TestClaudeHookSendsNoReadInputToARemoteStore(t *testing.T) {
+	codexHookEnv(t)
+	t.Setenv("DP_HOOK_TIME_LIMIT", "30s")
+	var mu sync.Mutex
+	var row string // the first request: the invocation
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		body, _ := io.ReadAll(r.Body)
+		if row == "" {
+			row = string(body)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	withRemoteStore(t, srv.URL)
+	if err := os.WriteFile(configPath, []byte("[entity_use]\nread_tools = [\"mcp__*quipu*\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ingest.SetReadUse(nil) })
+	payload := `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"mcp__quipu__quipu_query","tool_input":{"query":"ASK { <urn:marker-in-a-read> ?p ?o }"},"tool_response":"ok"}`
+	if _, err := runIngestHook(t, "claude-code", payload); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(row, "quipu_query") {
+		t.Fatalf("the call itself was not sent: %s", row)
+	}
+	if strings.Contains(row, "marker-in-a-read") {
+		t.Errorf("the input of a read was sent to the remote store: %s", row)
 	}
 }

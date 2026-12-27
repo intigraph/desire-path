@@ -11,6 +11,14 @@ for successful and failed tool calls, plus search-guidance and correction hooks.
 See [Using agents](../integrations/index.md) for the complete hook list and
 [capture-only configuration](../integrations/claude-code.md) for the minimal alternative.
 
+Before it installs the hooks, `dp init` creates the local store (or migrates it
+to the current schema). Hooks never create or migrate the store. `dp init`, `dp migrate` and
+ordinary non-hook commands (`dp list`, `dp export` and the rest) do. After an
+upgrade with a new migration, run `dp migrate` (or any ordinary command) once;
+until then calls are counted as `store_migrating` misses and nothing is
+recorded.
+See [Creating and migrating the store](ingest.md#creating-and-migrating-the-store).
+
 ## Flags
 
 | flag | purpose |

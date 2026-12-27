@@ -27,7 +27,9 @@ const (
 	cursorVersion = 1
 	tailBytes     = 1024
 	cursorMaxAge  = 30 * 24 * time.Hour
-	maxLine       = 10 * 1024 * 1024
+	// Both readers must fit large tool results. A scanner error leaves
+	// the cursor before that record on every subsequent lookup.
+	maxLine = 32 << 20
 )
 
 const (

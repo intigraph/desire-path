@@ -28,6 +28,9 @@ var turnsCmd = &cobra.Command{
 human→model→human cycle in an AI session. Long turns (many tool calls) signal
 that the agent's intent didn't map cleanly to available tools.
 
+Claude Code calls with a nonblank agent_id carry the subagent marker and
+zero turn length. They are excluded from these reports.
+
 By default, shows turns exceeding the configured threshold (default 5).
 Use --patterns to see clustered abstract patterns instead.`,
 	Example: `  dp turns

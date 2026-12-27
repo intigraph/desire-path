@@ -154,7 +154,7 @@ var shellWrites = []string{
 	`curl -G -X POST "$Q/search" -d q=x`,
 	`curl -G https://q.test/import -d q=x`,
 	// Any non-read or unknown part beside a real read.
-	`sd --json show proj-1 | head`,
+	`sd --json show proj-1 | tee f`,
 	`git log && curl -s "$Q/search?q=x"`,
 	`git log && sd show proj-1`,
 	`sd show proj-1; bash script.sh`,
@@ -187,6 +187,128 @@ var shellWrites = []string{
 	`curl -s "$Q/search" -d '{}' && curl -X POST "$Q/import" -d '{}'`,
 	`git status`,
 	`sd show 'unterminated`,
+}
+
+// A read whose later pipeline stages are only pure output filters stays a
+// read.
+var filterReads = []string{
+	`sd --json show proj-1 | head`,
+	`sd --json show proj-1 | head -n 5`,
+	`sd --json show proj-1 | head -n5`,
+	`sd --json show proj-1 | head -20`,
+	`sd --json show proj-1 | tail -n 3`,
+	`sd list | wc -l`,
+	`curl -s "$Q/entity/x" | jq .x`,
+	`curl -s "$Q/entity/x" | jq -r '.items[] | .id'`,
+	`curl -s "$Q/entity/x" | jq -rc --arg k v '.[$k]'`,
+	`curl -s "$Q/entity/x" | jq --indent 2 .`,
+	`curl -s "$Q/search" -d '{"query":"x"}' | jq '.results[0]' | head -n 20`,
+	`sd list | sort -rn -k2 | uniq -c`,
+	`sd list | cut -d' ' -f1 | tr a-z A-Z`,
+	`sd list | tr -d '\r'`,
+	`sd list | grep proj`,
+	`sd list | grep -iv -- -x`,
+	`sd list | grep -e a -e b`,
+	`sd list | grep -E 'a|b' --color=never`,
+	`sd list | egrep -c 'a|b'`,
+	`sd list | rg -i proj`,
+	`sd list | column -t -s ,`,
+	`sd list | grep "$PAT"`,
+	`sd show proj-1 && sd list | head`,
+	`sd show proj-1 > out.json | head`,
+}
+
+// A filter that writes a file, reads a file, runs a program, or is not on
+// the allowlist makes the command not a read; and nothing beside a read
+// becomes allowed by a pipe.
+var filterWrites = []string{
+	// Output redirects and tee.
+	`sd list | head > f`,
+	`sd list | jq . >> f`,
+	`sd list | jq . 2>/dev/null`,
+	`sd list | tee f`,
+	`sd list | jq . | tee -a f`,
+	// File operands.
+	`sd list | head f`,
+	`sd list | head -n 5 f`,
+	`sd list | jq .x f.json`,
+	`sd list | grep x f`,
+	`sd list | grep -r x .`,
+	`sd list | grep -R x`,
+	`sd list | grep -rn x .`,
+	`sd list | grep -f pats`,
+	`sd list | grep --file=pats`,
+	`sd list | grep --file pats`,
+	`sd list | rg -f pats`,
+	`sd list | rg --pre cmd x`,
+	`sd list | wc -l f`,
+	`sd list | wc --files0-from=f`,
+	`sd list | uniq - out`,
+	`sd list | column -t f`,
+	`sd list | head < f`,
+	// jq reading or loading files.
+	`curl -s "$Q/entity/x" | jq --rawfile x f .`,
+	`curl -s "$Q/entity/x" | jq --slurpfile x f .`,
+	`curl -s "$Q/entity/x" | jq -f prog.jq`,
+	`curl -s "$Q/entity/x" | jq --from-file prog.jq`,
+	`curl -s "$Q/entity/x" | jq -L lib .`,
+	`curl -s "$Q/entity/x" | jq --args . a b`,
+	`curl -s "$Q/entity/x" | jq`,
+	// sort writing a file or running a program.
+	`sd list | sort -o f`,
+	`sd list | sort -ro f`,
+	`sd list | sort --output=f`,
+	`sd list | sort -T dir`,
+	`sd list | sort --compress-program=gzip`,
+	// tail following.
+	`sd list | tail -f`,
+	// Interactive pagers and other programs.
+	`sd list | less`,
+	`sd list | more`,
+	`sd list | xargs sd close`,
+	`sd list | sh`,
+	`sd list | awk '{print}'`,
+	`sd list | sed -n 1p`,
+	`sd list | ./head`,
+	`sd list | /usr/bin/head`,
+	`sd list | X=1 head`,
+	`sd list | ! head`,
+	`sd list | (head)`,
+	`sd list | { head; }`,
+	// Expansions and globs that could become flags or files.
+	`sd list | grep $PAT`,
+	`sd list | jq .x *`,
+	`sd list | head -n $N`,
+	// A filter first, a non-read first, or a filter outside a pipeline.
+	`head f | sd show proj-1`,
+	`git log | head`,
+	`cat f | jq .`,
+	`sd list; head f`,
+	`sd list && wc -l`,
+	`sd show proj-1 && rm x`,
+	`sd show proj-1 && rm x | head`,
+	`sd show proj-1 |& head`,
+	`sd list | head; rm x`,
+	`sd list | head && bash script.sh`,
+	`sd list | jq "$(cat f)"`,
+	"sd list | jq . <<EOF\nx\nEOF",
+}
+
+func TestPipeFilters(t *testing.T) {
+	c := testAllowlist(t)
+	argv0 := []string{"sd", "curl", "head", "jq", "git", "cat", "rm"}
+	for _, cmd := range filterReads {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		if !c.IsRead("Bash", argv0, in) {
+			t.Errorf("IsRead(%q) = false, want true", cmd)
+		}
+	}
+	for _, cmd := range filterWrites {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		if c.IsRead("Bash", argv0, in) {
+			t.Errorf("IsRead(%q) = true, want false", cmd)
+		}
+	}
 }
 
 func TestShellReadAllowlist(t *testing.T) {
@@ -223,7 +345,7 @@ func TestShellReadsNeedTheAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv0 := []string{"sd", "cy", "curl", "git"}
-	for _, cmd := range append(append([]string{}, shellReads...), shellWrites...) {
+	for _, cmd := range append(append(append([]string{}, shellReads...), shellWrites...), filterReads...) {
 		in, _ := json.Marshal(map[string]string{"command": cmd})
 		if bare.IsRead("Bash", argv0, in) {
 			t.Errorf("IsRead(%q) with no read_commands = true", cmd)

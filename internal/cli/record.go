@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -35,21 +34,13 @@ Use "dp ingest --source <name>" directly for new integrations.`,
 			return fmt.Errorf("--source flag is required (available: %s)", strings.Join(names, ", "))
 		}
 
-		inv, err := doIngest(recordSource)
-		if err != nil {
-			return err
+		if source.Get(recordSource) == nil {
+			return fmt.Errorf("unknown source: %q", recordSource)
 		}
-		if inv == nil {
-			return nil // filtered by allowlist
-		}
-
-		if jsonOutput {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(inv)
-		}
-		fmt.Fprintf(os.Stderr, "Recorded invocation: %s (source: %s, tool: %s)\n", inv.ID, inv.Source, inv.ToolName)
-		return nil
+		// dp init installs this command as a hook (Kiro's default, and older
+		// Claude Code settings), so it takes the hook path of dp ingest: one
+		// time limit, and it never creates or migrates the store.
+		return runIngestCommand(os.Stderr, recordSource, "Recorded")
 	},
 }
 

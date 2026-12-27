@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/scbrown/desire-path/internal/adoption"
@@ -82,13 +85,17 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 			return io.ReadAll(io.LimitReader(os.Stdin, adoptionInputLimit))
 		})
 	}
-	// The post phase is also Codex's per-call hook, so the whole run (stdin,
-	// the record and the collector) shares one total time limit. A payload
-	// that is not a Codex tool call is the collector's alone and keeps its
-	// own results.
+	// The post phase is also Codex's per-call hook, so reading stdin, the
+	// record and the collector share one total time limit, counted from the
+	// start of the process whatever the environment says. The same line runs
+	// under Claude Code too, so the run is told apart by its own payload:
+	// once the payload names a transcript that is not a Codex rollout, or an
+	// event other than PostToolUse, it is not a Codex call, and a limit that
+	// runs out is never counted as a Codex miss. A payload that is not a
+	// Codex tool call is the collector's alone and keeps its own results.
 	limit := hookTimeLimit()
 	return runHook(os.Stderr, "codex", limit, true, func(h *hookRun) error {
-		raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, codexHookInputLimit))
+		raw, readErr := readCodexHookPayload(h, os.Stdin)
 		collectorInput := func() ([]byte, error) {
 			if len(raw) > adoptionInputLimit {
 				return raw[:adoptionInputLimit], readErr
@@ -99,6 +106,7 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 			h.notAHook()
 			return observeAdoption(cmd, collectorInput)
 		}
+		h.otherHarness.Store(false)
 		recordErr := recordCodexToolUse(h, limit, raw)
 		if h.recorded.Load() && os.Getenv("DP_SIGNPOST_ADOPTION_DIR") != "" {
 			h.markAdopting()
@@ -110,6 +118,63 @@ func runAdoptionHook(cmd *cobra.Command, args []string) error {
 		}
 		return recordErr
 	})
+}
+
+// readCodexHookPayload reads the whole hook payload from r (up to
+// codexHookInputLimit) and, while it arrives, marks the run as another
+// harness's as soon as a top-level transcript_path or hook_event_name shows
+// that it cannot be a Codex tool call.
+func readCodexHookPayload(h *hookRun, r io.Reader) ([]byte, error) {
+	var buf bytes.Buffer
+	tee := io.TeeReader(io.LimitReader(r, codexHookInputLimit), &buf)
+	scanTopLevelHookFields(json.NewDecoder(tee), func(key, value string) {
+		switch {
+		case key == "transcript_path" && !strings.HasPrefix(filepath.Base(value), "rollout-"),
+			key == "hook_event_name" && value != "PostToolUse":
+			h.otherHarness.Store(true)
+		}
+	})
+	_, err := io.Copy(io.Discard, tee)
+	return buf.Bytes(), err
+}
+
+// scanTopLevelHookFields walks the top-level object of a JSON stream and calls
+// found for each string-valued transcript_path or hook_event_name. It stops
+// at the first token it cannot read, or once both are seen; the caller reads
+// the rest.
+func scanTopLevelHookFields(dec *json.Decoder, found func(key, value string)) {
+	seen := 0
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		key, _ := tok.(string)
+		if key == "transcript_path" || key == "hook_event_name" {
+			v, err := dec.Token()
+			if err != nil {
+				return
+			}
+			if str, ok := v.(string); ok {
+				found(key, str)
+				if seen++; seen == 2 {
+					return
+				}
+				continue
+			}
+			if d, ok := v.(json.Delim); ok && (d == '{' || d == '[') {
+				return
+			}
+			continue
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return
+		}
+	}
 }
 
 func observeAdoption(cmd *cobra.Command, input func() ([]byte, error)) (result error) {

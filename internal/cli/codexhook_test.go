@@ -32,6 +32,11 @@ func codexHookEnv(t *testing.T) (payload string) {
 	t.Cleanup(func() {
 		configPath, dbPath, os.Stdin, adoptionPhase, source.CodexRolloutWait = oldCfg, oldDB, oldStdin, oldPhase, oldWait
 	})
+	// As dp init does before it installs the hooks: a hook never creates
+	// the store itself.
+	if err := prepareStore(); err != nil {
+		t.Fatal(err)
+	}
 	rollout := filepath.Join(dir, "rollout-2026-12-24T19-54-36-s1.jsonl")
 	item := `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"CommandExecution","id":"exec-fail-1","status":"failed","exit_code":1}}}` + "\n"
 	if err := os.WriteFile(rollout, []byte(item), 0o600); err != nil {
@@ -91,8 +96,13 @@ func TestAdoptionPostHookDoesNotRecordClaudeCalls(t *testing.T) {
 	if _, err := runPostAdoptionHook(t, claude); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(dbPath); err == nil {
-		t.Fatal("a Claude Code call opened the store from the adoption hook")
+	s, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{}); err != nil || len(rows) != 0 {
+		t.Fatalf("a Claude Code call was recorded from the adoption hook: %d rows, %v", len(rows), err)
 	}
 }
 

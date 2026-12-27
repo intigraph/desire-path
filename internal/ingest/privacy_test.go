@@ -7,6 +7,7 @@ import (
 
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/redact"
+	"github.com/scbrown/desire-path/internal/source"
 	"github.com/scbrown/desire-path/internal/store"
 )
 
@@ -181,5 +182,25 @@ func TestPrepareDesireUsesInputRules(t *testing.T) {
 		if strings.Contains(string(d.ToolInput), secret) {
 			t.Errorf("credential %q kept: %s", secret, d.ToolInput)
 		}
+	}
+}
+
+// The credential redaction pass runs inside IngestFields, before the row is
+// written: a hook's time limit around IngestFields therefore covers it.
+func TestRedactionRunsInsideIngestFieldsBeforeTheWrite(t *testing.T) {
+	s := newTestStore(t)
+	var rowsAtRedaction = -1
+	restore := setRedactionStall(func() {
+		rows, err := s.ListInvocations(context.Background(), store.InvocationOpts{})
+		if err == nil {
+			rowsAtRedaction = len(rows)
+		}
+	})
+	defer restore()
+	if _, err := IngestFields(context.Background(), s, &source.Fields{ToolName: "Bash", InstanceID: "s1", Error: "Authorization: Bearer abc.def"}, "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if rowsAtRedaction != 0 {
+		t.Fatalf("redaction pass saw %d stored rows, want it to run before the write", rowsAtRedaction)
 	}
 }

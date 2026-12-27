@@ -13,3 +13,9 @@ Verification runs only when the repository variable `DP_PENDANT_PUBLICATION` is
 exactly `enabled`, in lower case. Unset, empty or any other value, `ENABLED`
 included, is recorded as NOT ADMITTED in the release summary, and the verifier
 follows that record. A skipped verification is not a pass.
+
+## Response retention
+
+Complete. The configuration summary now gives the retention range. Both
+AGENTS.md records and the configuration guide record match the updated
+guidance on pruning and export marks.

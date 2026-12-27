@@ -5,7 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestResolverKeepsHookGitBudgetByDefault(t *testing.T) {
+	if got := (Resolver{}).gitTimeout(); got != 20*time.Millisecond {
+		t.Fatalf("default git timeout = %v, want 20ms", got)
+	}
+}
 
 func TestOriginIdentityDropsCredentialsAndTransport(t *testing.T) {
 	for _, raw := range []string{"https://user:PRIVATE_MARKER@example.org/team/demo.git?token=PRIVATE_MARKER", "git@example.org:team/demo.git", "ssh://git@example.org/team/demo.git"} {
@@ -29,7 +36,9 @@ func TestIndependentClonesAndDifferentRepos(t *testing.T) {
 		return p
 	}
 	a, b, c := makeRepo("clone-a", "same"), makeRepo("clone-b", "same"), makeRepo("clone-c", "different")
-	r := Resolver{Roots: map[string]string{"indexed": a}}
+	// The production bound is a hook latency budget, not part of what identity
+	// means; a loaded host can miss it and turn a match into "unknown".
+	r := Resolver{Roots: map[string]string{"indexed": a}, GitTimeout: 30 * time.Second}
 	x, ok := r.References([]Reference{{Repo: "indexed", Path: "src/file.go"}}, "")
 	if !ok {
 		t.Fatal("addressable offered path unknown")

@@ -33,12 +33,17 @@ type Config struct {
 	TurnLengthThreshold int      `toml:"turn_length_threshold,omitempty" json:"turn_length_threshold,omitempty"`
 	AutoCorrect         bool     `toml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
 	HookTimeLimit       string   `toml:"hook_time_limit,omitempty" json:"hook_time_limit,omitempty"`
+	// HookSpool lets a tool-call hook only put the call down; dp drain stores it.
+	HookSpool bool `toml:"hook_spool,omitempty" json:"hook_spool,omitempty"`
 	// NoStore are extra tool-name glob patterns (or "source:<name>") whose
 	// calls are stored without input, response or error text.
 	NoStore []string `toml:"no_store,omitempty" json:"no_store,omitempty"`
 	// NoStoreDefaults is "off" to drop the built-in no-store patterns; empty
 	// or "on" keeps them.
 	NoStoreDefaults string `toml:"no_store_defaults,omitempty" json:"no_store_defaults,omitempty"`
+	// ResponseRetentionDays is how many days dp prune keeps invocations'
+	// response text. 0 (the default) keeps it for good.
+	ResponseRetentionDays int `toml:"response_retention_days,omitempty" json:"response_retention_days,omitempty"`
 	// EntityUse is the [entity_use] table. It is edited in config.toml, not
 	// through dp config set.
 	EntityUse *EntityUse `toml:"entity_use,omitempty" json:"entity_use,omitempty"`
@@ -106,23 +111,25 @@ func (c *Config) EffectiveTurnLengthThreshold() int {
 
 // validKeys lists the allowed configuration keys.
 var validKeys = map[string]bool{
-	"auto_correct":          true,
-	"db_path":               true,
-	"default_source":        true,
-	"known_tools":           true,
-	"track_tools":           true,
-	"default_format":        true,
-	"store_mode":            true,
-	"remote_url":            true,
-	"turn_length_threshold": true,
-	"hook_time_limit":       true,
-	"no_store":              true,
-	"no_store_defaults":     true,
+	"auto_correct":            true,
+	"db_path":                 true,
+	"default_source":          true,
+	"known_tools":             true,
+	"track_tools":             true,
+	"default_format":          true,
+	"store_mode":              true,
+	"remote_url":              true,
+	"turn_length_threshold":   true,
+	"hook_spool":              true,
+	"hook_time_limit":         true,
+	"no_store":                true,
+	"no_store_defaults":       true,
+	"response_retention_days": true,
 }
 
 // ValidKeys returns the sorted list of valid configuration keys.
 func ValidKeys() []string {
-	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "store_mode", "track_tools", "turn_length_threshold"}
+	return []string{"auto_correct", "db_path", "default_format", "default_source", "hook_spool", "hook_time_limit", "known_tools", "no_store", "no_store_defaults", "remote_url", "response_retention_days", "store_mode", "track_tools", "turn_length_threshold"}
 }
 
 // Path returns the default config file path (~/.dp/config.toml).
@@ -234,6 +241,10 @@ func (c *Config) SaveTo(path string) error {
 	return nil
 }
 
+// MaxResponseRetentionDays is the largest retention dp prune accepts, in the
+// setting and in --days: 100 years. To keep responses for good, use 0.
+const MaxResponseRetentionDays = 36500
+
 // Get returns the string value of a configuration key.
 func (c *Config) Get(key string) (string, error) {
 	if !validKeys[key] {
@@ -242,6 +253,11 @@ func (c *Config) Get(key string) (string, error) {
 	switch key {
 	case "auto_correct":
 		if c.AutoCorrect {
+			return "true", nil
+		}
+		return "false", nil
+	case "hook_spool":
+		if c.HookSpool {
 			return "true", nil
 		}
 		return "false", nil
@@ -279,6 +295,11 @@ func (c *Config) Get(key string) (string, error) {
 		return string(b), nil
 	case "no_store_defaults":
 		return c.NoStoreDefaults, nil
+	case "response_retention_days":
+		if c.ResponseRetentionDays == 0 {
+			return "", nil
+		}
+		return strconv.Itoa(c.ResponseRetentionDays), nil
 	case "turn_length_threshold":
 		if c.TurnLengthThreshold == 0 {
 			return "", nil
@@ -303,6 +324,15 @@ func (c *Config) Set(key, value string) error {
 			c.AutoCorrect = false
 		default:
 			return fmt.Errorf("auto_correct must be true or false, got %q", value)
+		}
+	case "hook_spool":
+		switch value {
+		case "true", "1", "on":
+			c.HookSpool = true
+		case "false", "0", "off", "":
+			c.HookSpool = false
+		default:
+			return fmt.Errorf("hook_spool must be true or false, got %q", value)
 		}
 	case "db_path":
 		c.DBPath = value
@@ -372,6 +402,16 @@ func (c *Config) Set(key, value string) error {
 			return fmt.Errorf("no_store_defaults must be \"on\" or \"off\", got %q", value)
 		}
 		c.NoStoreDefaults = value
+	case "response_retention_days":
+		if value == "" {
+			c.ResponseRetentionDays = 0
+			break
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 || n > MaxResponseRetentionDays {
+			return fmt.Errorf("response_retention_days must be a whole number of days from 1 to %d, or 0 to keep responses for good, got %q", MaxResponseRetentionDays, value)
+		}
+		c.ResponseRetentionDays = n
 	case "turn_length_threshold":
 		if value == "" {
 			c.TurnLengthThreshold = 0

@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.19.2](https://github.com/intigraph/desire-path/compare/v0.19.1...v0.19.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **hook:** refuse linked calls and retain partial writes for an hour ([#127](https://github.com/intigraph/desire-path/issues/127)) ([efbb218](https://github.com/intigraph/desire-path/commit/efbb218cf4ed334cae3abb5061912f2957ac1179))
+
+## [0.19.1](https://github.com/intigraph/desire-path/compare/v0.19.0...v0.19.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **hook:** count unfinished spool bytes and reject linked drain directories ([#124](https://github.com/intigraph/desire-path/issues/124)) ([a9e07b2](https://github.com/intigraph/desire-path/commit/a9e07b277149a93d1d29e331c36707c115ee3f87))
+* **ingest:** mark Claude subagents and allow larger transcript records ([#126](https://github.com/intigraph/desire-path/issues/126)) ([31aec15](https://github.com/intigraph/desire-path/commit/31aec151ea6238f9ceb46c3ad30b69e3a3f1ca1e))
+
+## [0.19.0](https://github.com/intigraph/desire-path/compare/v0.18.0...v0.19.0) (2026-12-26)
+
+
+### Features
+
+* **privacy:** response retention and serve exposure ([0657d04](https://github.com/intigraph/desire-path/commit/0657d040f338700824b6cc99a8ef35ff094ac4b2))
+
+
+### Bug Fixes
+
+* capture and redaction follow-ups ([#120](https://github.com/intigraph/desire-path/issues/120)) ([8c22526](https://github.com/intigraph/desire-path/commit/8c2252637a3694ecb11c05e96eb39f83d732fbb1))
+* **prune:** never drop more response text than the retention asks for ([#122](https://github.com/intigraph/desire-path/issues/122)) ([a1d43c1](https://github.com/intigraph/desire-path/commit/a1d43c1e91e40a472272ead03b22c6fd87f059ca))
+
+## [0.18.0](https://github.com/intigraph/desire-path/compare/v0.17.1...v0.18.0) (2026-12-25)
+
+
+### Features
+
+* **hook:** put the call down and store it after the hook has returned ([4ceccbe](https://github.com/intigraph/desire-path/commit/4ceccbef5cbd5138534b96639b809c9a681a4386))
+* **hook:** put the call down and store it after the hook has returned ([e48d8ac](https://github.com/intigraph/desire-path/commit/e48d8acf6145a925a7a78d558b9a1b349d87e98c))
+
+
+### Bug Fixes
+
+* **hook:** keep the spool private and let refused calls hold nothing up ([abe571a](https://github.com/intigraph/desire-path/commit/abe571a70c997fa72de564bdd9224dd46ecdcac7))
+
+## [0.17.1](https://github.com/intigraph/desire-path/compare/v0.17.0...v0.17.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cli:** no hook creates or migrates the store; add dp migrate ([c4ece20](https://github.com/intigraph/desire-path/commit/c4ece2009f9b92b372b596d02fa111c678dbefc0))
+* **hook:** hand ingest the real store, so late turns are filled in ([585f89b](https://github.com/intigraph/desire-path/commit/585f89ba9604bfaa033098e80a6109b07b975f8b))
+* **hook:** hand ingest the real store, so late turns are filled in ([8b5bcd0](https://github.com/intigraph/desire-path/commit/8b5bcd0cf3248049e1d2dd8b21ca48f49d0adfc8))
+* **readuse:** body flags, indirect parts, job join and header redaction ([8f03f62](https://github.com/intigraph/desire-path/commit/8f03f62e252499fd0a613742ae29498d18691a80))
+* **readuse:** pure output filters after a read keep it a read ([b5efd03](https://github.com/intigraph/desire-path/commit/b5efd038da8bb8189d758b1736ef876bcd34a674))
+* **readuse:** pure output filters after a read keep it a read ([de82a9e](https://github.com/intigraph/desire-path/commit/de82a9efb7d492e1736d90a51cb29dc0162efda6))
+* **store:** migrations are atomic and never run under the hook limit ([f840b52](https://github.com/intigraph/desire-path/commit/f840b52581d0b501bce22f6b1171fb38ff7c0153))
+* **store:** migrations are atomic and never run under the hook limit ([14368d1](https://github.com/intigraph/desire-path/commit/14368d1fa96b3db31c2c2a49f23e34f5ba52789e))
+
 ## [0.17.0](https://github.com/intigraph/desire-path/compare/v0.16.0...v0.17.0) (2026-12-25)
 
 

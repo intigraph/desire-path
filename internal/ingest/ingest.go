@@ -4,6 +4,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -56,10 +57,10 @@ func Ingest(ctx context.Context, s store.Store, raw []byte, sourceName string) (
 // history-wide analysis such as analyze.SurfaceTurnPatternDesires stays out.
 func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string) (model.Invocation, error) {
 	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
-		return model.Invocation{}, fmt.Errorf("unknown desire category: %q", fields.Category)
+		return model.Invocation{}, fmt.Errorf("%w: unknown desire category: %q", ErrInvalidCall, fields.Category)
 	}
 	if fields.Category == model.CategoryRejectedCall && strings.TrimSpace(fields.Error) == "" {
-		return model.Invocation{}, fmt.Errorf("rejected-call requires a rejection reason in error")
+		return model.Invocation{}, fmt.Errorf("%w: rejected-call requires a rejection reason in error", ErrInvalidCall)
 	}
 	fields = withholdText(fields, sourceName)
 	fields = bashEvidence(fields)
@@ -79,13 +80,20 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 	}
 	inv, err := toInvocation(fields, sourceName)
 	if err != nil {
-		return model.Invocation{}, err
+		return model.Invocation{}, fmt.Errorf("%w: %w", ErrInvalidCall, err)
+	}
+	identify(ctx, "", &inv.ID)
+	if c, ok := ctx.Value(callKey{}).(call); ok {
+		inv.Timestamp = c.at
 	}
 
 	turns := enrichTurnContext(s, &inv, fields)
 
-	if err := s.RecordInvocation(ctx, inv); err != nil {
+	if err := stored(ctx, s.RecordInvocation(ctx, inv)); err != nil {
 		return model.Invocation{}, fmt.Errorf("storing invocation: %w", err)
+	}
+	if fn, ok := ctx.Value(invocationStoredKey{}).(func()); ok {
+		fn()
 	}
 	turns.settle(ctx, s, inv.ID)
 
@@ -104,7 +112,8 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 				d.Error = "idiom expectation observed on successful call; semantic outcome unverified"
 			}
 		}
-		if err := s.RecordDesire(ctx, d); err != nil {
+		identify(ctx, "desire", &d.ID)
+		if err := stored(ctx, s.RecordDesire(ctx, d)); err != nil {
 			return model.Invocation{}, fmt.Errorf("storing desire: %w", err)
 		}
 	}
@@ -120,18 +129,72 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 		if err != nil {
 			return inv, fmt.Errorf("preparing Quipu review (ordinary invocation recorded): %w", err)
 		}
-		if err := s.RecordInvocation(ctx, review); err != nil {
+		identify(ctx, "review", &review.ID)
+		review.Timestamp = inv.Timestamp
+		if err := stored(ctx, s.RecordInvocation(ctx, review)); err != nil {
 			return inv, fmt.Errorf("appending Quipu review (ordinary invocation recorded): %w", err)
 		}
 		if review.IsError {
 			d := toDesire(reviewFields, "quipu-review", review.Timestamp, review.Metadata)
-			if err := s.RecordDesire(ctx, d); err != nil {
+			identify(ctx, "review-desire", &d.ID)
+			if err := stored(ctx, s.RecordDesire(ctx, d)); err != nil {
 				return inv, fmt.Errorf("appending Quipu review desire (invocations recorded): %w", err)
 			}
 		}
 	}
 
 	return inv, nil
+}
+
+// ErrInvalidCall marks a call that can never be stored, however the store is.
+var ErrInvalidCall = errors.New("invalid call")
+
+type callKey struct{}
+
+type call struct {
+	id uuid.UUID
+	at time.Time
+}
+
+// WithCall returns a context that makes IngestFields store a call that was put
+// down earlier: with the ID and the time it got then. Storing the same call
+// again changes nothing, so a run that was cut off can be repeated.
+func WithCall(ctx context.Context, id string, at time.Time) context.Context {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		parsed = uuid.NewSHA1(uuid.Nil, []byte(id))
+	}
+	return context.WithValue(ctx, callKey{}, call{parsed, at})
+}
+
+// identify gives one row of a call its ID. part names the row within the call.
+// Without WithCall the new ID that the row has stays.
+func identify(ctx context.Context, part string, id *string) {
+	if c, ok := ctx.Value(callKey{}).(call); ok {
+		*id = c.id.String()
+		if part != "" {
+			*id = uuid.NewSHA1(c.id, []byte(part)).String()
+		}
+	}
+}
+
+// stored takes a row that is there already for stored, if the call is one that
+// may be repeated.
+func stored(ctx context.Context, err error) error {
+	if _, ok := ctx.Value(callKey{}).(call); ok && store.IsDuplicateID(err) {
+		return nil
+	}
+	return err
+}
+
+type invocationStoredKey struct{}
+
+// OnInvocationStored returns a context that makes IngestFields call fn as soon
+// as the invocation row is written, before the rest of the record. A caller
+// that has to know this must not wrap the store instead: a wrapper hides what
+// kind of store it is and what else it can do.
+func OnInvocationStored(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, invocationStoredKey{}, fn)
 }
 
 // toDesire converts source.Fields into a model.Desire, reusing the timestamp
@@ -221,6 +284,13 @@ func enrichTurnContext(s store.Store, inv *model.Invocation, fields *source.Fiel
 		if turn := extraString(fields.Extra, "turn_id"); turn != "" {
 			inv.TurnID = inv.InstanceID + ":" + turn
 		}
+		return turnContext{}
+	}
+	// A child can run across parent turns. Mark it without inventing a
+	// position or queuing a lookup in the parent transcript. Turn reports
+	// include only positive lengths.
+	if inv.Source == "claude-code" && strings.TrimSpace(extraString(fields.Extra, "agent_id")) != "" {
+		inv.TurnID = "subagent"
 		return turnContext{}
 	}
 	if t.path == "" || t.toolUseID == "" {

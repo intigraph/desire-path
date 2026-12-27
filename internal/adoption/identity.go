@@ -15,6 +15,10 @@ import (
 
 const maxPaths = 16
 
+// defaultGitTimeout bounds the origin lookup on the hook path. A lookup that
+// misses it makes the file's identity unknown rather than delaying the hook.
+const defaultGitTimeout = 20 * time.Millisecond
+
 // Reference preserves repository identity that a bare relative path cannot carry.
 type Reference struct {
 	Repo string `json:"repo,omitempty"`
@@ -26,6 +30,15 @@ type Reference struct {
 type Resolver struct {
 	Roots map[string]string
 	Scope string
+	// GitTimeout bounds each origin lookup; zero means defaultGitTimeout.
+	GitTimeout time.Duration
+}
+
+func (r Resolver) gitTimeout() time.Duration {
+	if r.GitTimeout > 0 {
+		return r.GitTimeout
+	}
+	return defaultGitTimeout
 }
 
 // References canonicalizes offered targets without reading their contents.
@@ -103,7 +116,7 @@ func (r Resolver) File(path, cwd string) (string, bool) {
 			if err != nil {
 				return "", false
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), r.gitTimeout())
 			out, err := exec.CommandContext(ctx, "git", "config", "--file", config,
 				"--get", "remote.origin.url").Output()
 			cancel()
