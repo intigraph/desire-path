@@ -12,7 +12,9 @@ checksum and provenance for a release containing this change.
 Verification runs only when the repository variable `DP_PENDANT_PUBLICATION` is
 exactly `enabled`, in lower case. Unset, empty or any other value, `ENABLED`
 included, is recorded as NOT ADMITTED in the release summary, and the verifier
-follows that record. A skipped verification is not a pass.
+follows that record. If the record is missing, the verification step checks
+the raw variable in Bash because Actions compares strings without regard to
+case. A skipped verification is not a pass.
 
 ## Response retention
 

@@ -135,7 +135,16 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
       - name: Verify the bounded public pointer corpus
-        run: python3 scripts/verify-repository-share.py "$RELEASE_TAG" "$(git rev-parse HEAD)"
+        shell: bash
+        env:
+          ADMISSION: ${{ vars.DP_PENDANT_PUBLICATION }}
+        run: |
+          # Actions ignores case, so recheck the raw value if the admission record was lost.
+          if [ "$ADMISSION" != enabled ]; then
+            echo "NOT ADMITTED. Skipping pendant verification." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 scripts/verify-repository-share.py "$RELEASE_TAG" "$(git rev-parse HEAD)"
 
   # Tell scbrown/homebrew-tap that a release was published, so it regenerates
   # formulas now instead of at its next hourly reconciliation (aegis-em2). The

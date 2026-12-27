@@ -337,7 +337,8 @@ class PendantAdmission(unittest.TestCase):
         context = {"needs.goreleaser.result": release, "vars.DP_PENDANT_PUBLICATION": value or ""}
         context.update({f"needs.repository-pendant-admission.outputs.{k}": v for k, v in outputs.items()})
         verdict = True
-        for term in self.jobs()["repository-pendant"]["if"].split(" && "):
+        job = self.jobs()["repository-pendant"]
+        for term in job["if"].split(" && "):
             if term == "always()":
                 continue
             match = re.fullmatch(r"([\w.-]+) (==|!=) '([^']*)'", term)
@@ -345,7 +346,19 @@ class PendantAdmission(unittest.TestCase):
             name, operator, literal = match.groups()
             equal = context.get(name, "").lower() == literal.lower()
             verdict = verdict and equal == (operator == "==")
-        return verdict
+        if not verdict:
+            return False
+
+        # Exercise the real shell guard without fetching assets or reading a checkout.
+        step = job["steps"][-1]
+        self.assertEqual(step["env"]["ADMISSION"], "${{ vars.DP_PENDANT_PUBLICATION }}")
+        self.assertEqual(step["shell"], "bash")
+        stubs = 'git() { echo revision; }\npython3() { echo "called $*"; }\n'
+        env = {"PATH": "/usr/bin:/bin", "RELEASE_TAG": "v1.2.3", "ADMISSION": value or "",
+               "GITHUB_STEP_SUMMARY": os.devnull}
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", stubs + step["run"]],
+                                capture_output=True, text=True, check=True, env=env)
+        return "called scripts/verify-repository-share.py v1.2.3 revision" in result.stdout.splitlines()
 
     def test_summary_and_verifier_agree_for_every_value(self):
         for value, admitted in ((None, False), ("", False), ("enabled", True), ("Enabled", False),
@@ -360,8 +373,9 @@ class PendantAdmission(unittest.TestCase):
 
     def test_lost_admission_record_does_not_skip_an_enabled_verifier(self):
         self.assertTrue(self.verifier_runs("enabled", {}))
-        self.assertFalse(self.verifier_runs("", {}))
-        self.assertFalse(self.verifier_runs("disabled", {}))
+        for value in ("", "disabled", "ENABLED", "Enabled", "eNaBlEd"):
+            with self.subTest(value=value):
+                self.assertFalse(self.verifier_runs(value, {}))
 
 
 class ReleaseTagContract(unittest.TestCase):
