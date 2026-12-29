@@ -4,43 +4,64 @@ Install a release, ingest one synthetic failure, and query it before connecting 
 
 ## Install a release
 
-For Linux x86-64:
+[Release v0.19.2](https://github.com/intigraph/desire-path/releases/tag/v0.19.2)
+includes `checksums.txt` and six archives. Choose the one for your OS and CPU.
+
+| System | x86-64 | ARM64 |
+|---|---|---|
+| Linux | `desire-path_0.19.2_linux_amd64.tar.gz` | `desire-path_0.19.2_linux_arm64.tar.gz` |
+| macOS | `desire-path_0.19.2_darwin_amd64.tar.gz` | `desire-path_0.19.2_darwin_arm64.tar.gz` |
+| Windows | `desire-path_0.19.2_windows_amd64.zip` | `desire-path_0.19.2_windows_arm64.zip` |
+
+On Linux x86-64, run this in Bash. It checks the selected archive before
+extracting it and replaces any existing `~/.local/bin/dp` on success.
+For Linux ARM64, change `linux_amd64` to `linux_arm64`.
 
 ```bash
-mkdir -p /tmp/dp-install && cd /tmp/dp-install
-curl -fLO https://github.com/scbrown/desire-path/releases/download/v0.7.0/desire-path_0.7.0_linux_amd64.tar.gz
-curl -fLO https://github.com/scbrown/desire-path/releases/download/v0.7.0/checksums.txt
-sha256sum --check --ignore-missing checksums.txt
-tar -xzf desire-path_0.7.0_linux_amd64.tar.gz dp
-mkdir -p "$HOME/.local/bin" && install -m 755 dp "$HOME/.local/bin/dp"
-export PATH="$HOME/.local/bin:$PATH"
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  base=https://github.com/intigraph/desire-path/releases/download/v0.19.2
+  archive=desire-path_0.19.2_linux_amd64.tar.gz
+  curl -fsSLO "$base/$archive"
+  curl -fsSLO "$base/checksums.txt"
+  awk -v file="$archive" '$2 == file {print $1 "  " file; n++} END {exit n != 1}' checksums.txt > selected.sha256
+  sha256sum --check selected.sha256
+  tar -xzf "$archive" dp
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 dp "$HOME/.local/bin/dp"
+  "$HOME/.local/bin/dp" version
+)
+```
+
+Expect `dp 0.19.2 (9c0e11c)`. After success, run
+`export PATH="$HOME/.local/bin:$PATH"` and check `command -v dp`.
+
+On macOS use `shasum -a 256 FILE`, or on Windows use PowerShell
+`Get-FileHash -Algorithm SHA256 FILE`. Compare the result with the exact
+filename in the same release's `checksums.txt`. Stop if the entry is missing
+or the hash differs. Only then extract `dp` or `dp.exe` to a directory on PATH.
+
+## Build from source (optional)
+
+With Go 1.24.2 or later, you can build from the tagged Go module instead.
+Its module path still uses `github.com/scbrown/desire-path`.
+
+```bash
+go install github.com/scbrown/desire-path/cmd/dp@v0.19.2
+bin=$(go env GOBIN)
+export PATH="${bin:-$(go env GOPATH)/bin}:$PATH"
 dp version
 ```
 
-Expected: `dp 0.7.0 (5ca33ba)`. If you see something else, check `command -v dp`.
+This build can report `dp dev` because `go install` omits the release linker flags.
 
-[Release v0.7.0](https://github.com/scbrown/desire-path/releases/tag/v0.7.0)
-also contains Linux arm64, macOS amd64/arm64, and Windows amd64/arm64 archives.
-Download your matching archive and `checksums.txt`, verify its SHA-256 before
-extracting, then place `dp` (or `dp.exe`) on PATH. On macOS use `shasum -a 256`
-to compare the archive digest with its entry; on Windows use `Get-FileHash -Algorithm SHA256`.
-The commands above specifically exercise the Linux amd64 archive.
-
-## Build from source
-
-With Go 1.24 or later:
+To build the current checkout with Git metadata:
 
 ```bash
-go install github.com/scbrown/desire-path/cmd/dp@v0.7.0
-export PATH="$(go env GOPATH)/bin:$PATH"
-dp version
-```
-
-A Go module install does not receive the release build's version linker flags;
-its output can say `dev`. To build the current checkout with Git metadata:
-
-```bash
-git clone https://github.com/scbrown/desire-path.git
+git clone https://github.com/intigraph/desire-path.git
 cd desire-path
 make install
 dp version
@@ -76,8 +97,8 @@ install interception. See [pave](commands/pave.md) for that separate setup.
 ## Troubleshooting
 
 - **Wrong version:** check `command -v dp`. A different binary may appear earlier on PATH.
-- **Metrics diagnostic:** without `DESIRE_PATH_METRICS_PUSHGATEWAY`, v0.7.0 reports
-  that no metrics were pushed on stderr. Local ingestion still works; check the query result.
+- **Metrics diagnostic:** if stderr reports that no metrics were pushed,
+  check the local query result. Ingestion works without a metrics gateway.
 - **No failures yet:** `dp paths` needs failed invocations. Use the synthetic fixture above
   to distinguish an empty history from a broken setup.
 - **Hook not found:** the agent process needs the same PATH that contains `dp`.

@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
-    <img alt="Desire Path" src="https://raw.githubusercontent.com/scbrown/desire-path/main/docs/assets/banner-dark.svg" width="660">
+    <img alt="Desire Path" src="https://raw.githubusercontent.com/intigraph/desire-path/main/docs/assets/banner-dark.svg" width="660">
   </picture>
 </p>
 <h1 align="center">Desire Path</h1>
 <p align="center"><em>👣 Find the tool calls your agents get wrong, and turn repeats into fixes.</em></p>
 <p align="center">
-  <a href="https://github.com/scbrown/desire-path/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
-  <a href="https://github.com/scbrown/desire-path/actions/workflows/ci.yml"><img src="https://github.com/scbrown/desire-path/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/intigraph/desire-path/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://github.com/intigraph/desire-path/actions/workflows/ci.yml"><img src="https://github.com/intigraph/desire-path/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/intigraph/tambo"><img src="https://img.shields.io/badge/stack-quipu-8B5E3C.svg" alt="Quipu stack"></a>
 </p>
 
@@ -49,24 +49,62 @@ from origins it allows, so to have it upgrade desire-path too, add
 Channels, pinning and rollback:
 [scbrown/apt](https://github.com/scbrown/apt#channels-and-pinning).
 
-Linux x86-64, pinned release with checksum verification:
+### Verified release archives
+
+[Release v0.19.2](https://github.com/intigraph/desire-path/releases/tag/v0.19.2)
+includes `checksums.txt` and six archives. Choose the one for your OS and CPU.
+
+| System | x86-64 | ARM64 |
+|---|---|---|
+| Linux | `desire-path_0.19.2_linux_amd64.tar.gz` | `desire-path_0.19.2_linux_arm64.tar.gz` |
+| macOS | `desire-path_0.19.2_darwin_amd64.tar.gz` | `desire-path_0.19.2_darwin_arm64.tar.gz` |
+| Windows | `desire-path_0.19.2_windows_amd64.zip` | `desire-path_0.19.2_windows_arm64.zip` |
+
+On Linux x86-64, run this in Bash. It checks the selected archive before
+extracting it and replaces any existing `~/.local/bin/dp` on success.
+For Linux ARM64, change `linux_amd64` to `linux_arm64`.
 
 ```bash
-mkdir -p /tmp/dp-install && cd /tmp/dp-install
-curl -fLO https://github.com/scbrown/desire-path/releases/download/v0.7.0/desire-path_0.7.0_linux_amd64.tar.gz
-curl -fLO https://github.com/scbrown/desire-path/releases/download/v0.7.0/checksums.txt
-sha256sum --check --ignore-missing checksums.txt
-tar -xzf desire-path_0.7.0_linux_amd64.tar.gz dp
-mkdir -p "$HOME/.local/bin" && install -m 755 dp "$HOME/.local/bin/dp"
-export PATH="$HOME/.local/bin:$PATH"
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  base=https://github.com/intigraph/desire-path/releases/download/v0.19.2
+  archive=desire-path_0.19.2_linux_amd64.tar.gz
+  curl -fsSLO "$base/$archive"
+  curl -fsSLO "$base/checksums.txt"
+  awk -v file="$archive" '$2 == file {print $1 "  " file; n++} END {exit n != 1}' checksums.txt > selected.sha256
+  sha256sum --check selected.sha256
+  tar -xzf "$archive" dp
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 dp "$HOME/.local/bin/dp"
+  "$HOME/.local/bin/dp" version
+)
+```
+
+Expect `dp 0.19.2 (9c0e11c)`. After success, run
+`export PATH="$HOME/.local/bin:$PATH"` and check `command -v dp`.
+
+On macOS use `shasum -a 256 FILE`, or on Windows use PowerShell
+`Get-FileHash -Algorithm SHA256 FILE`. Compare the result with the exact
+filename in the same release's `checksums.txt`. Stop if the entry is missing
+or the hash differs. Only then extract `dp` or `dp.exe` to a directory on PATH.
+
+### Optional Go source install
+
+With Go 1.24.2 or later, you can build from the tagged Go module instead.
+Its module path still uses `github.com/scbrown/desire-path`.
+
+```bash
+go install github.com/scbrown/desire-path/cmd/dp@v0.19.2
+bin=$(go env GOBIN)
+export PATH="${bin:-$(go env GOPATH)/bin}:$PATH"
 dp version
 ```
 
-Expected: `dp 0.7.0 (5ca33ba)`. If you see something else, check `command -v dp`.
-
-From source (Go 1.24+): `go install github.com/scbrown/desire-path/cmd/dp@v0.7.0`,
-then add `$(go env GOPATH)/bin` to PATH and run `dp version`.
-See [installation](https://intigraph.github.io/desire-path/getting-started.html) for macOS, Windows, and source-checkout builds.
+This build can report `dp dev` because `go install` omits the release linker flags.
+See [Getting started](https://intigraph.github.io/desire-path/getting-started.html) for checkout builds.
 
 ## First success in three commands
 
@@ -121,7 +159,7 @@ explains the installed hooks and the Codex, Cursor, and Kiro source plugins.
 | requirement | support |
 |---|---|
 | Release archives | Linux, macOS, Windows; amd64 and arm64 |
-| Source build | Go 1.24+; no CGo required |
+| Source build | Go 1.24.2+; no CGo required |
 | README demo | Bash-compatible shell and Python 3 |
 | Local storage | SQLite at `~/.dp/desires.db`; override with `--db` |
 | Transcript cursors | One small file per session in the user cache directory (`desire-path/transcripts`), so each call reads only new transcript lines. A `.pending` folder beside it lists calls the transcript did not contain yet; a later call in the session adds their turn. No message content. Safe to delete |
@@ -137,7 +175,7 @@ Keep tool inputs and error messages in mind when sharing [exports](https://intig
 
 ## 🧺 The stack
 
-Tambo installs these together and proves each one works; every tool also stands alone.
+You can install and run `dp` independently of [Tambo](https://github.com/intigraph/tambo).
 
 ## Contributing
 
@@ -150,11 +188,11 @@ just test
 just check
 ```
 
-See the [development guide](https://github.com/scbrown/desire-path/blob/main/book/src/development/contributing.md).
+See the [development guide](https://github.com/intigraph/desire-path/blob/main/book/src/development/contributing.md).
 
 ## 📜 License
 
-[MIT](https://github.com/scbrown/desire-path/blob/main/LICENSE).
+[MIT](https://github.com/intigraph/desire-path/blob/main/LICENSE).
 
 Command argument patterns can be ranked with `dp command-shapes --since 7d --json`.
 It replaces values with placeholders, counts each shape once per desire, and ranks
