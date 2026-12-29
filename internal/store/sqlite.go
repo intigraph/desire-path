@@ -743,7 +743,7 @@ func (s *SQLiteStore) InspectPath(ctx context.Context, opts InspectOpts) (*Inspe
 
 // RecordInvocation persists a single tool invocation.
 func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation) error {
-	_, err := s.db.ExecContext(ctx,
+	result, err := s.db.ExecContext(ctx,
 		`INSERT INTO invocations (id, source, instance_id, host_id, tool_name, is_error, error, cwd, timestamp, metadata, turn_id, turn_sequence, turn_length)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		inv.ID,
@@ -762,6 +762,14 @@ func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation
 	)
 	if err != nil {
 		return fmt.Errorf("insert invocation: %w", err)
+	}
+	// A BEFORE trigger can silently skip a write with RAISE(IGNORE).
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count inserted invocations: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("insert invocation: affected %d rows, want 1", n)
 	}
 	return nil
 }
@@ -1381,21 +1389,21 @@ func nullableJSON(data []byte) any {
 	return string(data)
 }
 
-// ConfirmInvocation checks the committed identity, outcome and metadata of
+// ConfirmInvocation checks the committed identity, timestamp, outcome and metadata of
 // one invocation by primary key, including the source-specific call ID.
 // Failed calls must have a matching desire from the same write.
 func (s *SQLiteStore) ConfirmInvocation(ctx context.Context, inv model.Invocation) error {
 	var one int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM invocations
 		WHERE id = ? AND source = ? AND instance_id = ? AND tool_name = ?
-		AND is_error = ? AND error IS ? AND metadata = ?
+		AND is_error = ? AND error IS ? AND metadata = ? AND timestamp = ?
 		AND (is_error = 0 OR EXISTS (
 			SELECT 1 FROM desires d WHERE d.session_id = invocations.instance_id
 			AND d.timestamp = invocations.timestamp AND d.source = invocations.source
 			AND d.tool_name = invocations.tool_name AND d.error = invocations.error
 			AND d.metadata = invocations.metadata))`,
 		inv.ID, inv.Source, inv.InstanceID, inv.ToolName, boolToInt(inv.IsError),
-		nullableString(inv.Error), nullableJSON(inv.Metadata)).Scan(&one)
+		nullableString(inv.Error), nullableJSON(inv.Metadata), inv.Timestamp.UTC().Format(time.RFC3339Nano)).Scan(&one)
 	if err != nil {
 		return fmt.Errorf("confirm invocation: %w", err)
 	}

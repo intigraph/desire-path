@@ -66,6 +66,15 @@ func TestAgyReceipt(t *testing.T) {
 	}
 }
 
+func TestAgyReceiptIgnoredReplay(t *testing.T) {
+	db := receiptDB(t)
+	checkReceipt(t, agySuccess, `{"payload":"agy-completion-v1","source":"agy","session_id":"s","tool_use_id":"c","outcome":"success","recorded":true}`)
+	if _, err := db.Exec("CREATE TRIGGER skip BEFORE INSERT ON invocations BEGIN SELECT RAISE(IGNORE); END"); err != nil {
+		t.Fatal(err)
+	}
+	checkReceipt(t, agySuccess, "")
+}
+
 func TestAgyReceiptRejected(t *testing.T) {
 	db := receiptDB(t)
 	for _, tt := range []struct{ name, from, to string }{
@@ -98,6 +107,7 @@ func TestAgyReceiptUnconfirmed(t *testing.T) {
 	for _, tt := range []struct{ name, action string }{
 		{"missing", "SELECT RAISE(IGNORE)"},
 		{"failed", "SELECT RAISE(ABORT,'private')"},
+		{"timestamp", "UPDATE invocations SET timestamp='2000-01-01T00:00:00Z'"},
 		{"session", "UPDATE invocations SET instance_id='other'"},
 		{"call", "UPDATE invocations SET metadata='{}'"},
 		{"source", "UPDATE invocations SET source='other'"},
