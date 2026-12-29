@@ -4,7 +4,7 @@ package cli
 
 import (
 	"bytes"
-	"os"
+	"errors"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,17 +37,34 @@ func TestCountHookMissStopsWaitingForSlowCounter(t *testing.T) {
 	}
 
 	// Release and drain the late writer before removing the temporary file.
-	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	// Darwin FIFOs cannot use Go's read deadlines. Read the nonblocking
+	// descriptor directly so the runtime cannot wait for readiness.
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if err := f.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	defer func() {
+		if err := syscall.Close(fd); err != nil {
+			t.Error(err)
+		}
+	}()
+
 	var buf [256]byte
-	n, err := f.Read(buf[:])
-	if err != nil || !strings.HasSuffix(string(buf[:n]), " "+missAdoptionAbandoned+" codex\n") {
-		t.Fatalf("late append = %q, err = %v", buf[:n], err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n, err := syscall.Read(fd, buf[:])
+		if err == nil {
+			if !strings.HasSuffix(string(buf[:n]), " "+missAdoptionAbandoned+" codex\n") {
+				t.Fatalf("late append = %q", buf[:n])
+			}
+			return
+		}
+		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+			t.Fatalf("reading late append: %v", err)
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("timed out waiting for late append")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
