@@ -34,6 +34,9 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
 	Example: `  # Ingest a Claude Code tool call
   cat tool-call.json | dp ingest --source claude-code
 
+  # Ingest a normalized agy completion
+  dp ingest --source agy < completion.json
+
   # Ingest with JSON output
   echo '{"tool":"Read","input":{"path":"foo.txt"}}' | dp ingest --source claude-code --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
