@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.0](https://github.com/intigraph/desire-path/compare/v0.19.2...v0.20.0) (2026-12-29)
+
+
+### Features
+
+* **ingest:** confirm AGY completion storage before emitting receipts ([#131](https://github.com/intigraph/desire-path/issues/131)) ([776fb52](https://github.com/intigraph/desire-path/commit/776fb52f8475aa3e14607990b0bcc77bb5d22b75))
+* **source:** ingest normalized agy tool completions ([#129](https://github.com/intigraph/desire-path/issues/129)) ([adf6b64](https://github.com/intigraph/desire-path/commit/adf6b644797d13a3c81ce66ff73429c8ba52be42))
+
 ## [0.19.2](https://github.com/intigraph/desire-path/compare/v0.19.1...v0.19.2) (2026-12-26)
 
 
