@@ -52,6 +52,9 @@ still leave a partial write. Inspect storage before recovery. Ordinary
 The receipt excludes inputs and errors. Normal credential redaction applies
 in storage. To withhold all input and error text as well, set
 `no_store = ["source:agy"]` in the test configuration.
+Receipt mode reads the store, tool filter and withholding policy together
+before reading stdin. Configuration changes apply to the next invocation.
+Malformed configuration prevents a receipt write.
 
 Run `python3 scripts/test-agy-receipt.py ./dp` for an offline CLI check
 using normalized completion fixtures. It verifies two receipts, one failure,

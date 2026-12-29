@@ -31,17 +31,23 @@ type completionReceipt struct {
 // Keep stdout on the caller side of the hook deadline. An abandoned writer
 // or a fail-open hook exit cannot produce a receipt.
 func runAgyReceipt(in io.Reader, out io.Writer) error {
-	if _, err := config.LoadFrom(configPath); err != nil || (storeMode != "" && storeMode != "local") {
+	cfg, err := config.LoadFrom(configPath)
+	if err != nil || (storeMode != "" && storeMode != "local") || (cfg.StoreMode != "" && cfg.StoreMode != "local") {
 		return errAgyReceipt
 	}
+	path := dbPath
+	if cfg.DBPath != "" && !rootCmd.PersistentFlags().Changed("db") {
+		path = cfg.DBPath
+	}
+	configureReadUse(cfg)
 	confirmed := make(chan completionReceipt, 1)
-	err := runHook(io.Discard, "agy", hookTimeLimit(), true, func(h *hookRun) error {
+	err = runHook(io.Discard, "agy", hookTimeLimit(), true, func(h *hookRun) error {
 		const limit = 64 << 20
 		raw, err := readHookInput(in, limit+1)
 		if err != nil || len(raw) > limit {
 			return errAgyReceipt
 		}
-		receipt, err := recordAgyCompletion(h, raw)
+		receipt, err := recordAgyCompletion(h, raw, cfg, path)
 		if err != nil {
 			return err
 		}
@@ -92,7 +98,7 @@ func completionObject(raw []byte, allowed ...string) (map[string]json.RawMessage
 	return fields, nil
 }
 
-func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
+func recordAgyCompletion(h *hookRun, raw []byte, cfg *config.Config, path string) (completionReceipt, error) {
 	var empty completionReceipt
 	obj, err := completionObject(raw, "session_id", "tool_use_id", "tool_name", "tool_input", "cwd", "tool_response", "hook_event_name")
 	if err != nil || !utf8.Valid(raw) {
@@ -102,7 +108,7 @@ func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
 	if err != nil {
 		return empty, errAgyReceipt
 	}
-	fields, err := extractCall(raw, "agy")
+	fields, err := extractTrackedCall(raw, "agy", cfg.TrackTools)
 	if err != nil || fields == nil {
 		return empty, errAgyReceipt
 	}
@@ -125,7 +131,7 @@ func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
 	if failed {
 		outcome = "failure"
 	}
-	s, err := store.NewCurrent(dbPath)
+	s, err := store.NewCurrent(path)
 	if err != nil {
 		return empty, err
 	}
@@ -136,7 +142,7 @@ func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
 	}
 	ctx := ingest.WithUniqueCall(context.Background(), string(key), time.Now())
 	ctx = ingest.OnInvocationStored(ctx, h.markInvocationStored)
-	inv, err := ingestFields(ctx, s, fields, "agy")
+	inv, err := ingest.IngestFieldsWithNoStore(ctx, s, fields, "agy", cfg.NoStoreRule())
 	if err != nil {
 		return empty, err
 	}

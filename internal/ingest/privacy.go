@@ -44,8 +44,8 @@ var textKeys = []string{"tool_response", "tool_output", "tool_input", "result", 
 // withholdText applies the no-store rule. A matching call keeps its row
 // (tool, session, outcome, timing) and the byte sizes of what it carried,
 // but no input text, no response text and no error text.
-func withholdText(fields *source.Fields, sourceName string) *source.Fields {
-	pattern := currentNoStore().Match(sourceName, fields.ToolName)
+func withholdText(fields *source.Fields, sourceName string, rule redact.NoStore) *source.Fields {
+	pattern := rule.Match(sourceName, fields.ToolName)
 	if pattern == "" {
 		return fields
 	}
@@ -169,7 +169,7 @@ func prepareMetadata(f *source.Fields, sourceName string, meta json.RawMessage) 
 		extra = map[string]json.RawMessage{"tool_response": meta}
 	}
 	f.Extra = extra
-	out := redactStored(withholdText(f, sourceName))
+	out := redactStored(withholdText(f, sourceName, currentNoStore()))
 	*f = *out
 	if !object {
 		if v, ok := out.Extra["tool_response"]; ok && len(out.Extra) == 1 {

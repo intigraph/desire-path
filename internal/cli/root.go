@@ -55,6 +55,10 @@ machine-readable output.`,
   # Set up automatic recording from Claude Code
   dp init --source claude-code`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		// Receipt mode loads one strict snapshot for both routing and privacy.
+		if cmd.Name() == "ingest" && agyReceipt {
+			return
+		}
 		cfg, err := config.LoadFrom(configPath)
 		if err != nil {
 			return
@@ -71,12 +75,16 @@ machine-readable output.`,
 		if cfg.RemoteURL != "" && remoteURL == "" {
 			remoteURL = cfg.RemoteURL
 		}
-		// A bad [entity_use] table leaves the neutral classifier in place;
-		// dp entity-use reports the error itself.
-		if c, err := readuse.New(cfg.EntityUse); err == nil {
-			ingest.SetReadUse(c)
-		}
+		configureReadUse(cfg)
 	},
+}
+
+func configureReadUse(cfg *config.Config) {
+	// A bad [entity_use] table leaves the neutral classifier in place;
+	// dp entity-use reports the error itself.
+	if c, err := readuse.New(cfg.EntityUse); err == nil {
+		ingest.SetReadUse(c)
+	}
 }
 
 func init() {

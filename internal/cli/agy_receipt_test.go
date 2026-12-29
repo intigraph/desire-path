@@ -135,3 +135,57 @@ func TestAgyReceiptMissingDesire(t *testing.T) {
 	failure := strings.NewReplacer("PostToolUse", "PostToolUseFailure", `"error":""`, `"error":"private error"`).Replace(agySuccess)
 	checkReceipt(t, failure, "")
 }
+
+type corruptConfigReader struct {
+	input *strings.Reader
+}
+
+func (r corruptConfigReader) Read(p []byte) (int, error) {
+	if err := os.WriteFile(configPath, []byte("invalid = ["), 0600); err != nil {
+		return 0, err
+	}
+	return r.input.Read(p)
+}
+
+func TestAgyReceiptConfigDrift(t *testing.T) {
+	for _, tt := range []struct {
+		name, policy string
+		filtered     bool
+	}{
+		{"withheld", `no_store = ["source:agy"]`, false},
+		{"filtered", `track_tools = ["Read"]`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := receiptDB(t)
+			if err := os.WriteFile(configPath, []byte(tt.policy), 0600); err != nil {
+				t.Fatal(err)
+			}
+			failure := strings.NewReplacer("PostToolUse", "PostToolUseFailure", `"error":""`, `"error":"private error"`).Replace(agySuccess)
+			var out bytes.Buffer
+			err := runAgyReceipt(corruptConfigReader{strings.NewReader(failure)}, &out)
+			if tt.filtered {
+				if !errors.Is(err, errAgyReceipt) || out.Len() != 0 {
+					t.Fatalf("filtered call returned %q, %v", out.String(), err)
+				}
+			} else if err != nil || !strings.Contains(out.String(), `"recorded":true`) {
+				t.Fatalf("withheld call returned %q, %v", out.String(), err)
+			}
+			want := 1
+			if tt.filtered {
+				want = 0
+			}
+			for _, query := range []string{
+				"SELECT count(*), count(*) FILTER (WHERE error LIKE '%private%' OR metadata LIKE '%private%') FROM invocations",
+				"SELECT count(*), count(*) FILTER (WHERE tool_input LIKE '%private%' OR error LIKE '%private%' OR metadata LIKE '%private%') FROM desires",
+			} {
+				var count, leaked int
+				if err := db.QueryRow(query).Scan(&count, &leaked); err != nil {
+					t.Fatal(err)
+				}
+				if count != want || leaked != 0 {
+					t.Errorf("%s: rows %d, want %d, leaked %d", query, count, want, leaked)
+				}
+			}
+		})
+	}
+}

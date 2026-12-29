@@ -16,6 +16,7 @@ import (
 	"github.com/scbrown/desire-path/internal/analyze"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/quipufailure"
+	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/source"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/scbrown/desire-path/internal/transcript"
@@ -56,13 +57,19 @@ func Ingest(ctx context.Context, s store.Store, raw []byte, sourceName string) (
 // This runs once per tool call, so it must never read the whole store:
 // history-wide analysis such as analyze.SurfaceTurnPatternDesires stays out.
 func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string) (model.Invocation, error) {
+	return IngestFieldsWithNoStore(ctx, s, fields, sourceName, currentNoStore())
+}
+
+// IngestFieldsWithNoStore applies the caller's policy snapshot to this call
+// without changing the process-wide no-store rule.
+func IngestFieldsWithNoStore(ctx context.Context, s store.Store, fields *source.Fields, sourceName string, rule redact.NoStore) (model.Invocation, error) {
 	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
 		return model.Invocation{}, fmt.Errorf("%w: unknown desire category: %q", ErrInvalidCall, fields.Category)
 	}
 	if fields.Category == model.CategoryRejectedCall && strings.TrimSpace(fields.Error) == "" {
 		return model.Invocation{}, fmt.Errorf("%w: rejected-call requires a rejection reason in error", ErrInvalidCall)
 	}
-	fields = withholdText(fields, sourceName)
+	fields = withholdText(fields, sourceName, rule)
 	fields = bashEvidence(fields)
 	_, remote := s.(*store.RemoteStore)
 	fields = readEvidence(fields, !remote)

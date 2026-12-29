@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,6 +158,15 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 // extractCall reads the fields of one call. They are nil when the call is not
 // to be recorded because its tool is not on the track_tools allowlist.
 func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
+	cfg, err := config.LoadFrom(configPath)
+	if err != nil {
+		return extractTrackedCall(raw, sourceName, nil)
+	}
+	ingest.SetNoStore(cfg.NoStoreRule())
+	return extractTrackedCall(raw, sourceName, cfg.TrackTools)
+}
+
+func extractTrackedCall(raw []byte, sourceName string, tools []string) (*source.Fields, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)
@@ -166,23 +176,8 @@ func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
 		return nil, missed(missPayloadInvalid, fmt.Errorf("extracting fields: %w", err))
 	}
 
-	// Check track_tools allowlist: if non-empty and tool not listed, skip silently.
-	cfg, cfgErr := config.LoadFrom(configPath)
-	if cfgErr == nil {
-		// An unreadable config keeps the built-in no-store rule, never none.
-		ingest.SetNoStore(cfg.NoStoreRule())
-	}
-	if cfgErr == nil && len(cfg.TrackTools) > 0 {
-		allowed := false
-		for _, t := range cfg.TrackTools {
-			if t == fields.ToolName {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return nil, nil
-		}
+	if len(tools) > 0 && !slices.Contains(tools, fields.ToolName) {
+		return nil, nil
 	}
 	return fields, nil
 }
