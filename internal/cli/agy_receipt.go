@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/scbrown/desire-path/internal/config"
 	"github.com/scbrown/desire-path/internal/ingest"
 	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/store"
@@ -30,7 +31,7 @@ type completionReceipt struct {
 // Keep stdout on the caller side of the hook deadline. An abandoned writer
 // or a fail-open hook exit cannot produce a receipt.
 func runAgyReceipt(in io.Reader, out io.Writer) error {
-	if storeMode != "" && storeMode != "local" {
+	if _, err := config.LoadFrom(configPath); err != nil || (storeMode != "" && storeMode != "local") {
 		return errAgyReceipt
 	}
 	confirmed := make(chan completionReceipt, 1)
@@ -105,8 +106,10 @@ func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
 	if err != nil || fields == nil {
 		return empty, errAgyReceipt
 	}
-	var call, message string
-	if json.Unmarshal(obj["tool_use_id"], &call) != nil || json.Unmarshal(response["error"], &message) != nil {
+	var call, message, event string
+	if json.Unmarshal(obj["tool_use_id"], &call) != nil ||
+		json.Unmarshal(obj["hook_event_name"], &event) != nil ||
+		json.Unmarshal(response["error"], &message) != nil {
 		return empty, errAgyReceipt
 	}
 	for _, id := range []string{fields.InstanceID, call} {
@@ -115,12 +118,12 @@ func recordAgyCompletion(h *hookRun, raw []byte) (completionReceipt, error) {
 		}
 	}
 	failed := strings.TrimSpace(message) != ""
-	event, outcome := "PostToolUse", "success"
-	if failed {
-		event, outcome = "PostToolUseFailure", "failure"
-	}
-	if string(fields.Extra["hook_event_name"]) != `"`+event+`"` {
+	if failed != (event == "PostToolUseFailure") {
 		return empty, errAgyReceipt
+	}
+	outcome := "success"
+	if failed {
+		outcome = "failure"
 	}
 	s, err := store.NewCurrent(dbPath)
 	if err != nil {

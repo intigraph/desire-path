@@ -1383,11 +1383,17 @@ func nullableJSON(data []byte) any {
 
 // ConfirmInvocation checks the committed identity, outcome and metadata of
 // one invocation by primary key, including the source-specific call ID.
+// Failed calls must have a matching desire from the same write.
 func (s *SQLiteStore) ConfirmInvocation(ctx context.Context, inv model.Invocation) error {
 	var one int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM invocations
 		WHERE id = ? AND source = ? AND instance_id = ? AND tool_name = ?
-		AND is_error = ? AND error IS ? AND metadata = ?`,
+		AND is_error = ? AND error IS ? AND metadata = ?
+		AND (is_error = 0 OR EXISTS (
+			SELECT 1 FROM desires d WHERE d.session_id = invocations.instance_id
+			AND d.timestamp = invocations.timestamp AND d.source = invocations.source
+			AND d.tool_name = invocations.tool_name AND d.error = invocations.error
+			AND d.metadata = invocations.metadata))`,
 		inv.ID, inv.Source, inv.InstanceID, inv.ToolName, boolToInt(inv.IsError),
 		nullableString(inv.Error), nullableJSON(inv.Metadata)).Scan(&one)
 	if err != nil {

@@ -24,10 +24,36 @@ The extractor omits the prompt, transcript path and raw response.
 `TestAgyIngest` checks a successful call, a failed call and a malformed
 result against isolated SQLite storage, expecting two invocations and one desire.
 
-## Confirmed completion receipts (in progress)
+## Confirmed completion receipts (implemented)
 
 Register a single provider with this hook entry in a test bundle.
 
 ```json
 {"event":"PostToolUse","harnesses":["agy"],"payload":"agy-completion-v1","command":"dp ingest --source agy --agy-receipt"}
 ```
+
+The command accepts one normalized completion (up to 64 MiB) with nonblank
+`session_id` and `tool_use_id`. The event must agree with the trimmed error.
+Use a current local SQLite database. This mode bypasses the spool and emits
+one JSON object only after verifying the stored invocation and, on failure,
+its matching desire.
+
+```json
+{"payload":"agy-completion-v1","source":"agy","session_id":"s1","tool_use_id":"c1","outcome":"success","recorded":true}
+```
+
+The other outcome is `failure`. Unknown or duplicate envelope fields, filtered
+calls, remote stores, repeated receipt requests for the same session and call,
+and unconfirmed writes exit nonzero with no receipt. A missed receipt can
+still leave a partial write. Inspect storage before recovery. Ordinary
+`--json` continues to return an invocation.
+
+The receipt excludes inputs and errors. Normal credential redaction applies
+in storage. To withhold all input and error text as well, set
+`no_store = ["source:agy"]` in the test configuration.
+
+For an offline check, expose a compatible Shantytown checkout on `PYTHONPATH`
+and run `python3 scripts/test-agy-receipt.py ./dp`. The script renders a
+temporary bundle, stubs the unrelated statistics hook and dispatches two
+native calls through the adapter. It checks both receipts, one failure,
+withheld text, duplicate rejection and ordinary JSON output.

@@ -116,3 +116,12 @@ func TestAgyReceiptUnconfirmed(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyReceiptMissingDesire(t *testing.T) {
+	db := receiptDB(t)
+	if _, err := db.Exec("CREATE TRIGGER drop_failure BEFORE INSERT ON desires BEGIN SELECT RAISE(IGNORE); END"); err != nil {
+		t.Fatal(err)
+	}
+	failure := strings.NewReplacer("PostToolUse", "PostToolUseFailure", `"error":""`, `"error":"private error"`).Replace(agySuccess)
+	checkReceipt(t, failure, "")
+}
