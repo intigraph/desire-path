@@ -150,9 +150,16 @@ func TestCodexHookFailsOpenWithinItsTimeLimitOnALockedStore(t *testing.T) {
 	if took := time.Since(started); took > 300*time.Millisecond+hookTestMargin {
 		t.Fatalf("hook held the turn for %v on a locked store", took)
 	}
-	st, err := readHookMisses(hookMissPath(), time.Now())
-	if err != nil || st.Total != 1 || st.ByReason[missTimeout]+st.ByReason[missStoreBusy] != 1 {
-		t.Fatalf("misses = %+v err=%v", st, err)
+	// countHookMiss can stop waiting before its writer finishes. Allow
+	// the append to land only after checking the hook's elapsed time.
+	deadline := time.Now().Add(time.Second)
+	st := hookMisses(t)
+	for st.Total == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		st = hookMisses(t)
+	}
+	if st.Total != 1 || st.ByReason[missTimeout]+st.ByReason[missStoreBusy] != 1 {
+		t.Fatalf("misses = %+v", st)
 	}
 }
 
