@@ -11,7 +11,7 @@
 <p align="center"><em>👣 Find the tool calls your agents get wrong, and turn repeats into fixes.</em></p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0"></a>
-  <a href="https://github.com/scbrown/desire-path/actions/workflows/ci.yml"><img src="https://github.com/scbrown/desire-path/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/intigraph/desire-path/actions/workflows/ci.yml"><img src="https://github.com/intigraph/desire-path/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/intigraph/tambo"><img src="https://img.shields.io/badge/stack-quipu-8B5E3C.svg" alt="Quipu stack"></a>
 </p>
 
@@ -32,13 +32,14 @@ explains ingestion, analysis and agent integration.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/scbrown/desire-path/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/intigraph/desire-path/main/install.sh | sh
 ```
 
 Python 3.9+, curl, and a Linux or macOS shell. Downloads the latest published archive, verifies SHA-256 and the executable
 version before publishing command links in `~/.local/bin`. Add it to `PATH`.
 The complete versioned bundle stays in `~/.local/lib/desire-path/TAG` for rollback.
-Published targets: Linux and macOS, x86_64 and arm64.
+The shell installer supports Linux and macOS on x86-64 and ARM64.
+[Release archives](https://github.com/intigraph/desire-path/releases) also cover Windows on both architectures.
 
 Set `STACK_INSTALL_ROOT` on the receiving shell for another prefix.
 Pinned releases, alternatives, configuration and removal are in the
@@ -152,7 +153,7 @@ and [Desire Path skill](skills/desire-path/SKILL.md).
 ## Before you start
 
 The shell installer needs Python 3.9+, curl and Linux or macOS. The example
-needs a Bash-compatible shell and Python 3; source builds need Go 1.24+.
+needs a Bash-compatible shell and Python 3; source builds need Go 1.24.2+.
 Calls are stored locally by default. Review hook settings and captured data
 before enabling an agent integration. A recorded alias and active interception
 are separate capabilities.
