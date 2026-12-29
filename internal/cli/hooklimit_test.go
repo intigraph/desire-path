@@ -361,30 +361,47 @@ func TestHookCountsAPartlyWrittenRecordAsPartial(t *testing.T) {
 // collector is still observing it, the lost observation is counted.
 func TestHookCountsAnAbandonedAdoptionObservation(t *testing.T) {
 	codexHookEnv(t)
-	release := make(chan struct{})
-	defer close(release)
-	var stderr bytes.Buffer
-	err := runHook(&stderr, "codex", 100*time.Millisecond, true, func(h *hookRun) error {
-		h.markRecorded()
-		h.markAdopting()
-		<-release
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Expire the hook only once the worker has reached the requested state.
+	expire := func(adopting bool) string {
+		t.Helper()
+		release := make(chan struct{})
+		defer close(release)
+		var stderr bytes.Buffer
+		err := runHook(&stderr, "codex", defaultHookTimeLimit, false, func(h *hookRun) error {
+			h.markRecorded()
+			if adopting {
+				h.markAdopting()
+			}
+			h.armAt(time.Now().Add(-defaultHookTimeLimit))
+			<-release
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stderr.String()
 	}
+
+	msg := expire(true)
+	if !strings.Contains(msg, "adoption observation abandoned") {
+		t.Fatalf("stderr = %s", msg)
+	}
+	// The hook can stop waiting for a slow append. The test process stays
+	// alive, so require the actual row even when the writer finishes late.
 	st := hookMisses(t)
+	if strings.Contains(msg, "counter file too slow") {
+		deadline := time.Now().Add(5 * time.Second)
+		for st.Total == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			st = hookMisses(t)
+		}
+	}
 	if st.Total != 1 || st.ByReason[missAdoptionAbandoned] != 1 {
-		t.Fatalf("misses = %+v, stderr %s", st, stderr.String())
+		t.Fatalf("misses = %+v, stderr %s", st, msg)
 	}
 	// A recorded call with no collector running is still not a miss.
-	err = runHook(&stderr, "codex", 50*time.Millisecond, true, func(h *hookRun) error {
-		h.markRecorded()
-		<-release
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	if msg := expire(false); !strings.Contains(msg, "reached after the call was recorded") || strings.Contains(msg, "not counted") {
+		t.Fatalf("stderr = %s", msg)
 	}
 	if st := hookMisses(t); st.Total != 1 {
 		t.Fatalf("a late finish after the record was counted: %+v", st)
