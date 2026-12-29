@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 )
 
 var ingestSource string
+var agyReceipt bool
 
 var ingestCmd = &cobra.Command{
 	Use:   "ingest",
@@ -30,6 +32,11 @@ to the database.
 Each source plugin knows how to parse a specific AI tool's output format
 (e.g., Claude Code, Cursor). The --source flag selects which plugin to use.
 
+For normalized agy-completion-v1 input, --agy-receipt requires --source agy,
+session_id, tool_use_id and an initialized local database. It emits only a
+verified JSON receipt, even with --json. Duplicate calls, filtered calls and
+unconfirmed writes exit nonzero without a receipt.
+
 Use "dp ingest --source <name>" with data piped to stdin.`,
 	Example: `  # Ingest a Claude Code tool call
   cat tool-call.json | dp ingest --source claude-code
@@ -37,9 +44,18 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
   # Ingest a normalized agy completion
   dp ingest --source agy < completion.json
 
+  # Confirm a normalized agy completion
+  dp ingest --source agy --agy-receipt < completion.json
+
   # Ingest with JSON output
   echo '{"tool":"Read","input":{"path":"foo.txt"}}' | dp ingest --source claude-code --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if agyReceipt {
+			if ingestSource != "agy" || len(args) != 0 {
+				return errAgyReceipt
+			}
+			return runAgyReceipt(os.Stdin, cmd.OutOrStdout())
+		}
 		if ingestSource == "" {
 			names := source.Names()
 			if len(names) == 0 {
@@ -142,6 +158,15 @@ func doIngestRawSince(raw []byte, sourceName string, started time.Time) (*model.
 // extractCall reads the fields of one call. They are nil when the call is not
 // to be recorded because its tool is not on the track_tools allowlist.
 func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
+	cfg, err := config.LoadFrom(configPath)
+	if err != nil {
+		return extractTrackedCall(raw, sourceName, nil)
+	}
+	ingest.SetNoStore(cfg.NoStoreRule())
+	return extractTrackedCall(raw, sourceName, cfg.TrackTools)
+}
+
+func extractTrackedCall(raw []byte, sourceName string, tools []string) (*source.Fields, error) {
 	src := source.Get(sourceName)
 	if src == nil {
 		return nil, fmt.Errorf("unknown source: %q", sourceName)
@@ -151,23 +176,8 @@ func extractCall(raw []byte, sourceName string) (*source.Fields, error) {
 		return nil, missed(missPayloadInvalid, fmt.Errorf("extracting fields: %w", err))
 	}
 
-	// Check track_tools allowlist: if non-empty and tool not listed, skip silently.
-	cfg, cfgErr := config.LoadFrom(configPath)
-	if cfgErr == nil {
-		// An unreadable config keeps the built-in no-store rule, never none.
-		ingest.SetNoStore(cfg.NoStoreRule())
-	}
-	if cfgErr == nil && len(cfg.TrackTools) > 0 {
-		allowed := false
-		for _, t := range cfg.TrackTools {
-			if t == fields.ToolName {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return nil, nil
-		}
+	if len(tools) > 0 && !slices.Contains(tools, fields.ToolName) {
+		return nil, nil
 	}
 	return fields, nil
 }
@@ -251,6 +261,7 @@ func reportMetrics(s store.Store, sourceName string, started time.Time, status i
 }
 
 func init() {
+	ingestCmd.Flags().BoolVar(&agyReceipt, "agy-receipt", false, "confirm local storage with an agy-completion-v1 JSON receipt")
 	ingestCmd.Flags().StringVar(&ingestSource, "source", "", "source plugin name (required)")
 	rootCmd.AddCommand(ingestCmd)
 }

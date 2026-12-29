@@ -16,6 +16,7 @@ import (
 	"github.com/scbrown/desire-path/internal/analyze"
 	"github.com/scbrown/desire-path/internal/model"
 	"github.com/scbrown/desire-path/internal/quipufailure"
+	"github.com/scbrown/desire-path/internal/redact"
 	"github.com/scbrown/desire-path/internal/source"
 	"github.com/scbrown/desire-path/internal/store"
 	"github.com/scbrown/desire-path/internal/transcript"
@@ -56,13 +57,19 @@ func Ingest(ctx context.Context, s store.Store, raw []byte, sourceName string) (
 // This runs once per tool call, so it must never read the whole store:
 // history-wide analysis such as analyze.SurfaceTurnPatternDesires stays out.
 func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string) (model.Invocation, error) {
+	return IngestFieldsWithNoStore(ctx, s, fields, sourceName, currentNoStore())
+}
+
+// IngestFieldsWithNoStore applies the caller's policy snapshot to this call
+// without changing the process-wide no-store rule.
+func IngestFieldsWithNoStore(ctx context.Context, s store.Store, fields *source.Fields, sourceName string, rule redact.NoStore) (model.Invocation, error) {
 	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
 		return model.Invocation{}, fmt.Errorf("%w: unknown desire category: %q", ErrInvalidCall, fields.Category)
 	}
 	if fields.Category == model.CategoryRejectedCall && strings.TrimSpace(fields.Error) == "" {
 		return model.Invocation{}, fmt.Errorf("%w: rejected-call requires a rejection reason in error", ErrInvalidCall)
 	}
-	fields = withholdText(fields, sourceName)
+	fields = withholdText(fields, sourceName, rule)
 	fields = bashEvidence(fields)
 	_, remote := s.(*store.RemoteStore)
 	fields = readEvidence(fields, !remote)
@@ -152,8 +159,9 @@ var ErrInvalidCall = errors.New("invalid call")
 type callKey struct{}
 
 type call struct {
-	id uuid.UUID
-	at time.Time
+	id     uuid.UUID
+	at     time.Time
+	replay bool
 }
 
 // WithCall returns a context that makes IngestFields store a call that was put
@@ -164,7 +172,13 @@ func WithCall(ctx context.Context, id string, at time.Time) context.Context {
 	if err != nil {
 		parsed = uuid.NewSHA1(uuid.Nil, []byte(id))
 	}
-	return context.WithValue(ctx, callKey{}, call{parsed, at})
+	return context.WithValue(ctx, callKey{}, call{id: parsed, at: at, replay: true})
+}
+
+// WithUniqueCall assigns stable row IDs but treats a repeat as a failed write.
+// This prevents a previous invocation from satisfying a new receipt request.
+func WithUniqueCall(ctx context.Context, key string, at time.Time) context.Context {
+	return context.WithValue(ctx, callKey{}, call{id: uuid.NewSHA1(uuid.Nil, []byte(key)), at: at})
 }
 
 // identify gives one row of a call its ID. part names the row within the call.
@@ -181,7 +195,7 @@ func identify(ctx context.Context, part string, id *string) {
 // stored takes a row that is there already for stored, if the call is one that
 // may be repeated.
 func stored(ctx context.Context, err error) error {
-	if _, ok := ctx.Value(callKey{}).(call); ok && store.IsDuplicateID(err) {
+	if c, ok := ctx.Value(callKey{}).(call); ok && c.replay && store.IsDuplicateID(err) {
 		return nil
 	}
 	return err
