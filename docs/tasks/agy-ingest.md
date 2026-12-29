@@ -23,3 +23,11 @@ The extractor omits the prompt, transcript path and raw response.
 
 `TestAgyIngest` checks a successful call, a failed call and a malformed
 result against isolated SQLite storage, expecting two invocations and one desire.
+
+## Confirmed completion receipts (in progress)
+
+Register a single provider with this hook entry in a test bundle.
+
+```json
+{"event":"PostToolUse","harnesses":["agy"],"payload":"agy-completion-v1","command":"dp ingest --source agy --agy-receipt"}
+```

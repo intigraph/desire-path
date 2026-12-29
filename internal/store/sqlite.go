@@ -1380,3 +1380,18 @@ func nullableJSON(data []byte) any {
 	}
 	return string(data)
 }
+
+// ConfirmInvocation checks the committed identity, outcome and metadata of
+// one invocation by primary key, including the source-specific call ID.
+func (s *SQLiteStore) ConfirmInvocation(ctx context.Context, inv model.Invocation) error {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM invocations
+		WHERE id = ? AND source = ? AND instance_id = ? AND tool_name = ?
+		AND is_error = ? AND error IS ? AND metadata = ?`,
+		inv.ID, inv.Source, inv.InstanceID, inv.ToolName, boolToInt(inv.IsError),
+		nullableString(inv.Error), nullableJSON(inv.Metadata)).Scan(&one)
+	if err != nil {
+		return fmt.Errorf("confirm invocation: %w", err)
+	}
+	return nil
+}

@@ -152,8 +152,9 @@ var ErrInvalidCall = errors.New("invalid call")
 type callKey struct{}
 
 type call struct {
-	id uuid.UUID
-	at time.Time
+	id     uuid.UUID
+	at     time.Time
+	replay bool
 }
 
 // WithCall returns a context that makes IngestFields store a call that was put
@@ -164,7 +165,13 @@ func WithCall(ctx context.Context, id string, at time.Time) context.Context {
 	if err != nil {
 		parsed = uuid.NewSHA1(uuid.Nil, []byte(id))
 	}
-	return context.WithValue(ctx, callKey{}, call{parsed, at})
+	return context.WithValue(ctx, callKey{}, call{id: parsed, at: at, replay: true})
+}
+
+// WithUniqueCall assigns stable row IDs but treats a repeat as a failed write.
+// This prevents a previous invocation from satisfying a new receipt request.
+func WithUniqueCall(ctx context.Context, key string, at time.Time) context.Context {
+	return context.WithValue(ctx, callKey{}, call{id: uuid.NewSHA1(uuid.Nil, []byte(key)), at: at})
 }
 
 // identify gives one row of a call its ID. part names the row within the call.
@@ -181,7 +188,7 @@ func identify(ctx context.Context, part string, id *string) {
 // stored takes a row that is there already for stored, if the call is one that
 // may be repeated.
 func stored(ctx context.Context, err error) error {
-	if _, ok := ctx.Value(callKey{}).(call); ok && store.IsDuplicateID(err) {
+	if c, ok := ctx.Value(callKey{}).(call); ok && c.replay && store.IsDuplicateID(err) {
 		return nil
 	}
 	return err
