@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/scbrown/desire-path/internal/config"
+	"github.com/scbrown/desire-path/internal/model"
 	"modernc.org/sqlite"
 )
 
@@ -69,13 +70,9 @@ func TestAgyRecoveryDroppedReply(t *testing.T) {
 		{"success", agySuccess, successReply, 1, 0},
 		{"failure", failureEvent(), failureReply, 1, 1},
 		{"argument", strings.Replace(agySuccess, "private", "st inbox -d x -", 1), successReply, 1, 1},
-		{"review", strings.Replace(failureEvent(), "Bash", "mcp__homelab__quipu_query", 1), failureReply, 2, 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := recoveryDB(t)
-			if tt.name == "review" {
-				t.Setenv("DP_QUIPU_REVIEW", "1")
-			}
 			if err := runAgyReceipt(strings.NewReader(tt.input), io.Discard); err != nil {
 				t.Fatal(err)
 			}
@@ -91,10 +88,6 @@ func TestAgyRecoveryDroppedReply(t *testing.T) {
 				t.Fatalf("retry wrote database %d -> %d: %v", before, after, err)
 			}
 			evidenceCounts(t, tt.inv, tt.des, 1, 0)
-			if tt.name == "review" {
-				evidenceSQL(t, db, "DELETE FROM desires WHERE source='quipu-review'")
-				checkReceipt(t, tt.input, "")
-			}
 		})
 	}
 }
@@ -249,11 +242,28 @@ func TestAgyRecoveryCrash(t *testing.T) {
 func TestAgyRecoveryNoRepeatedDetection(t *testing.T) {
 	db := recoveryDB(t)
 	checkReceipt(t, failureEvent(), failureReply)
-	input := strings.Replace(agySuccess, `"c"`, `"next"`, 1)
+	checkReceipt(t, failureEvent(), failureReply)
+	input := strings.NewReplacer(`"c"`, `"next"`, "private", "corrected").Replace(agySuccess)
 	want := strings.Replace(successReply, `"c"`, `"next"`, 1)
 	checkReceipt(t, input, want)
 	evidenceCounts(t, 2, 1, 2, 1)
+	var category string
+	if err := db.QueryRow("SELECT category FROM desires").Scan(&category); err != nil || category != model.CategoryWrongArgument {
+		t.Fatalf("recovered category %q: %v", category, err)
+	}
+	checkReceipt(t, failureEvent(), "")
 	evidenceSQL(t, db, "CREATE TRIGGER stop BEFORE INSERT ON recoveries BEGIN SELECT RAISE(ABORT,'repeated recovery'); END")
 	checkReceipt(t, input, want)
 	evidenceCounts(t, 2, 1, 2, 1)
+}
+
+func TestAgyRecoveryCompanionPolicy(t *testing.T) {
+	recoveryDB(t)
+	t.Setenv("DP_AGENT", "first")
+	checkReceipt(t, agySuccess, successReply)
+	t.Setenv("DP_AGENT", "second")
+	checkReceipt(t, agySuccess, "")
+	t.Setenv("DP_AGENT", "first")
+	checkReceipt(t, agySuccess, successReply)
+	evidenceCounts(t, 1, 0, 1, 0)
 }

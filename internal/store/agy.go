@@ -16,9 +16,11 @@ import (
 // AgyCompletion binds the validated event and policy to the deterministic
 // row IDs reserved by ingestion. Only the identity and MAC go into SQLite.
 type AgyCompletion struct {
-	Version, Source, Session, Call, Outcome  string
-	Invocation, Desire, Review, ReviewDesire string
-	Policy                                   json.RawMessage
+	Version, Source, Session, Call, Outcome        string
+	Invocation, Desire, Companion, CompanionDesire string
+	CompanionLink                                  string
+	PolicyFingerprint                              [sha256.Size]byte
+	Policy                                         json.RawMessage
 }
 
 type manifest struct {
@@ -78,17 +80,17 @@ func (c AgyCompletion) mac(key, raw []byte, m manifest) ([]byte, error) {
 }
 
 // Include rows found by identity as well as by reserved ID. An unrelated ID
-// with the same call or review link must invalidate the entire manifest.
+// with the same call or companion link must invalidate the entire manifest.
 type evidenceQuery struct {
-	table, columns, session, id, review string
-	dest                                map[string][]any
+	table, columns, session, id, companion string
+	dest                                   map[string][]any
 }
 
 func (c AgyCompletion) snapshot(ctx context.Context, tx *sql.Tx) (manifest, error) {
 	m := newManifest()
 	for _, q := range []evidenceQuery{
-		{"invocations", invocationColumns, "instance_id", c.Invocation, c.Review, m.Invocations},
-		{"desires", desireColumns, "session_id", c.Desire, c.ReviewDesire, m.Desires},
+		{"invocations", invocationColumns, "instance_id", c.Invocation, c.Companion, m.Invocations},
+		{"desires", desireColumns, "session_id", c.Desire, c.CompanionDesire, m.Desires},
 	} {
 		if err := q.read(ctx, tx, c); err != nil {
 			return manifest{}, err
@@ -101,9 +103,9 @@ func (q evidenceQuery) read(ctx context.Context, tx *sql.Tx, c AgyCompletion) er
 	rows, err := tx.QueryContext(ctx, `SELECT `+q.columns+` FROM `+q.table+`
  WHERE id IN (?,?) OR (source=? AND `+q.session+`=? AND EXISTS
  (SELECT 1 FROM json_each(metadata) WHERE key='tool_use_id' AND value=?))
- OR (source='quipu-review' AND EXISTS
- (SELECT 1 FROM json_each(metadata) WHERE key='review_of' AND value=?)) LIMIT 3`,
-		q.id, q.review, c.Source, c.Session, c.Call, c.Invocation)
+ OR EXISTS
+ (SELECT 1 FROM json_each(metadata) WHERE key=? AND value=?) LIMIT 3`,
+		q.id, q.companion, c.Source, c.Session, c.Call, c.CompanionLink, c.Invocation)
 	if err != nil {
 		return err
 	}
@@ -134,7 +136,7 @@ func (q evidenceQuery) read(ctx context.Context, tx *sql.Tx, c AgyCompletion) er
 			}
 		}
 		id, ok := values[0].(string)
-		if !ok || (id != q.id && id != q.review) || q.dest[id] != nil {
+		if !ok || (id != q.id && id != q.companion) || q.dest[id] != nil {
 			return errEvidence
 		}
 		q.dest[id] = values
@@ -163,7 +165,7 @@ func (c AgyCompletion) proof(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 // CompleteAgy serializes first delivery and verification with BEGIN IMMEDIATE.
 // A retry never calls write, even when verification fails.
 func (c AgyCompletion) CompleteAgy(ctx context.Context, path string, key, raw []byte, write func(Store) error) error {
-	if len(key) != 32 {
+	if len(key) != 32 || c.CompanionLink == "" || c.PolicyFingerprint == ([sha256.Size]byte{}) {
 		return errEvidence
 	}
 	s, err := newCurrent(path, true)

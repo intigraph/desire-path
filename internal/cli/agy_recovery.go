@@ -86,7 +86,7 @@ func recoverableCompletion(ctx context.Context, raw []byte, cfg *config.Config, 
 		return err
 	}
 	defer clear(key)
-	policy, err := json.Marshal([]any{cfg, os.Getenv("DP_QUIPU_REVIEW"), os.Getenv("DP_QUIPU_HTTP_HOSTS"), os.Getenv("QUIPU_SERVER"), os.Getenv("DP_AGENT")})
+	policy, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}

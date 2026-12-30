@@ -89,8 +89,9 @@ The first eligible delivery creates an optional `agy_completions` table
 inside the same immediate SQLite transaction as the call. Each entry holds
 the version, source, session, call and one HMAC-SHA256 tag. The tag binds
 the exact stdin bytes (including whitespace), outcome, configuration,
-review settings, declared agent and all invocation and desire columns,
-including argument desires and review companions. No extra event text is
+an opaque fingerprint of companion settings (including declared agent),
+and all invocation and desire columns,
+including argument desires and linked companions. No extra event text is
 saved. Existing databases need no schema upgrade.
 
 Resend identical bytes under the same policy to retrieve the original
@@ -98,6 +99,11 @@ receipt. A retry checks the stored rows without running ingestion again.
 Legacy or partial records, altered evidence, duplicate JSON keys at any
 depth, replacement characters, credential redaction and no-store calls
 fail with empty stdout. Never fall back to ordinary ingestion on refusal.
+A later success with corrected arguments can recategorize the original
+failure as `wrong-argument`. That changes a signed column. Retrying the
+original failure then fails with empty stdout, even though the later
+success can still be confirmed. Recovery never refreshes a stale proof.
+
 The database and key directory must be trusted. Loss of the whole database
 or deletion of every trace of a call is indistinguishable from first use.
 

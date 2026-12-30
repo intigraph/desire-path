@@ -3,6 +3,7 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,6 +64,29 @@ func IngestFields(ctx context.Context, s store.Store, fields *source.Fields, sou
 // IngestFieldsWithNoStore applies the caller's policy snapshot to this call
 // without changing the process-wide no-store rule.
 func IngestFieldsWithNoStore(ctx context.Context, s store.Store, fields *source.Fields, sourceName string, rule redact.NoStore) (model.Invocation, error) {
+	return ingestFields(ctx, s, fields, sourceName, rule, currentCompanionPolicy())
+}
+
+const companionLink = "review_of"
+
+// Use one snapshot for both the proof and preparation of any linked rows.
+type companionPolicy struct {
+	enabled, hosts, server, agent string
+}
+
+func currentCompanionPolicy() companionPolicy {
+	return companionPolicy{os.Getenv("DP_QUIPU_REVIEW"), os.Getenv("DP_QUIPU_HTTP_HOSTS"), os.Getenv("QUIPU_SERVER"), os.Getenv("DP_AGENT")}
+}
+
+func (p companionPolicy) fingerprint() ([sha256.Size]byte, error) {
+	encoded, err := json.Marshal([]string{p.enabled, p.hosts, p.server, p.agent})
+	if err != nil {
+		return [sha256.Size]byte{}, fmt.Errorf("encoding companion policy: %w", err)
+	}
+	return sha256.Sum256(encoded), nil
+}
+
+func ingestFields(ctx context.Context, s store.Store, fields *source.Fields, sourceName string, rule redact.NoStore, policy companionPolicy) (model.Invocation, error) {
 	if fields.Category != "" && !model.ValidDesireCategory(fields.Category) {
 		return model.Invocation{}, fmt.Errorf("%w: unknown desire category: %q", ErrInvalidCall, fields.Category)
 	}
@@ -76,12 +100,12 @@ func IngestFieldsWithNoStore(ctx context.Context, s store.Store, fields *source.
 	fields, idioms := argumentEvidence(fields)
 	fields = redactStored(fields)
 	var reviewFields *source.Fields
-	if os.Getenv("DP_QUIPU_REVIEW") == "1" {
-		hosts := strings.Split(os.Getenv("DP_QUIPU_HTTP_HOSTS"), ",")
-		if server, err := url.Parse(os.Getenv("QUIPU_SERVER")); err == nil && server.Hostname() != "" {
+	if policy.enabled == "1" {
+		hosts := strings.Split(policy.hosts, ",")
+		if server, err := url.Parse(policy.server); err == nil && server.Hostname() != "" {
 			hosts = append(hosts, server.Hostname())
 		}
-		if sanitized, recognized := quipufailure.Prepare(fields, hosts, os.Getenv("DP_AGENT")); recognized {
+		if sanitized, recognized := quipufailure.Prepare(fields, hosts, policy.agent); recognized {
 			reviewFields = sanitized
 		}
 	}
@@ -129,7 +153,7 @@ func IngestFieldsWithNoStore(ctx context.Context, s store.Store, fields *source.
 	// session, CWD, turn enrichment, or legacy recovery/desire behavior. Only the
 	// companion record is normalized/redacted and excluded from legacy matching.
 	if reviewFields != nil {
-		reviewFields.Extra["review_of"], _ = json.Marshal(inv.ID)
+		reviewFields.Extra[companionLink], _ = json.Marshal(inv.ID)
 		// Legacy recovery lookup is tool-only, so companions need a distinct namespace.
 		reviewFields.ToolName = "quipu-review:" + reviewFields.ToolName
 		review, err := toInvocation(reviewFields, "quipu-review")
@@ -377,13 +401,20 @@ func extraString(extra map[string]json.RawMessage, key string) string {
 func CompleteAgy(ctx context.Context, path string, key, raw []byte, c store.AgyCompletion, fields *source.Fields, rule redact.NoStore) error {
 	identify(ctx, "", &c.Invocation)
 	identify(ctx, "desire", &c.Desire)
-	identify(ctx, "review", &c.Review)
-	identify(ctx, "review-desire", &c.ReviewDesire)
+	identify(ctx, "review", &c.Companion)
+	identify(ctx, "review-desire", &c.CompanionDesire)
 	if c.Invocation == "" {
 		return ErrInvalidCall
 	}
+	policy := currentCompanionPolicy()
+	fingerprint, err := policy.fingerprint()
+	if err != nil {
+		return err
+	}
+	c.PolicyFingerprint = fingerprint
+	c.CompanionLink = companionLink
 	return c.CompleteAgy(ctx, path, key, raw, func(s store.Store) error {
-		inv, err := IngestFieldsWithNoStore(ctx, s, fields, "agy", rule)
+		inv, err := ingestFields(ctx, s, fields, "agy", rule, policy)
 		if err != nil {
 			return err
 		}
