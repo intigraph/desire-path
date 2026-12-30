@@ -61,3 +61,17 @@ using normalized completion fixtures. It verifies two receipts, one failure,
 withheld text, duplicate rejection and ordinary JSON output. It also replays
 a success with an insert trigger that ignores the write and checks for a
 nonzero exit and empty stdout.
+
+## Lost receipt recovery
+
+Offline investigation complete. Schema 8 loses event identity, so recovery
+remains disabled. See the [prospective design](../plans/012-agy-receipt-recovery.md).
+
+Run `python3 scripts/test-agy-lost-receipt.py ./dp` against a local build.
+The fixture discards first stdout, retries twice, changes the event and then
+filters the tool. Each repeat must fail with empty stdout and leave one
+invocation and one desire unchanged. Independent first writes demonstrate
+the same stored evidence after excluding writer time for both a withheld
+command change and an error whitespace change. Add `--require-identity`
+to reproduce the failing prerequisite (exit 1). Distinguishing those two
+controls alone would still be insufficient to certify arbitrary events.
