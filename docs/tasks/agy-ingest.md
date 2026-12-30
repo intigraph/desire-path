@@ -104,6 +104,11 @@ failure as `wrong-argument`. That changes a signed column. Retrying the
 original failure then fails with empty stdout, even though the later
 success can still be confirmed. Recovery never refreshes a stale proof.
 
+Receipt lookup checks both TEXT and BLOB representations of each key field.
+A byte-equivalent BLOB key or duplicate candidate invalidates replay.
+Surviving row IDs, call identities and recovery references also block first
+delivery when stored as byte-equivalent BLOBs.
+
 If only a recovery row survives, its reference to the original or companion
 desire ID still prevents reuse. Both identical and changed retries fail with
 empty stdout. The check runs before ingestion in the same transaction.

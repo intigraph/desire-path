@@ -262,15 +262,84 @@ func TestAgyRecoveryNoRepeatedDetection(t *testing.T) {
 	evidenceSQL(t, db, "DELETE FROM invocations WHERE json_extract(metadata,'$.tool_use_id')='c'")
 	evidenceSQL(t, db, "DELETE FROM desires WHERE id IN (SELECT desire_id FROM recoveries)")
 	evidenceCounts(t, 1, 0, 1, 1)
-	var before, after int
-	if err := db.QueryRow("PRAGMA data_version").Scan(&before); err != nil {
+	assertRefusedRetries(t, db, failureEvent())
+	evidenceSQL(t, db, "UPDATE recoveries SET desire_id=CAST(desire_id AS BLOB)")
+	assertRefusedRetries(t, db, failureEvent())
+}
+
+func assertRefusedRetries(t *testing.T, db *sql.DB, input string) {
+	t.Helper()
+	// Pin one observer connection so data_version catches even a rewrite
+	// that preserves all row counts.
+	conn, err := db.Conn(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, retry := range []string{failureEvent(), strings.Replace(failureEvent(), "private", "different", 1)} {
-		checkReceipt(t, retry, "")
-		evidenceCounts(t, 1, 0, 1, 1)
-		if err := db.QueryRow("PRAGMA data_version").Scan(&after); err != nil || before != after {
-			t.Fatalf("retry wrote database %d -> %d: %v", before, after, err)
+	defer conn.Close()
+	version := func() int {
+		var v int
+		if err := conn.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := version()
+	for _, retry := range []string{input, strings.Replace(input, "private", "different", 1)} {
+		var out bytes.Buffer
+		err := runAgyReceipt(strings.NewReader(retry), &out)
+		if !errors.Is(err, errAgyReceipt) || ExitCode(err) == 0 || out.Len() != 0 {
+			t.Errorf("retry output %q, error %v", out.String(), err)
+		}
+		if after := version(); before != after {
+			t.Fatalf("retry wrote database %d -> %d", before, after)
+		}
+	}
+}
+
+func TestAgyRecoveryProofIdentity(t *testing.T) {
+	for _, column := range []string{"version", "source", "session", "call"} {
+		t.Run(column, func(t *testing.T) {
+			db := recoveryDB(t)
+			checkReceipt(t, agySuccess, successReply)
+			evidenceSQL(t, db, "UPDATE agy_completions SET "+column+"=CAST("+column+" AS BLOB)")
+			// The MAC still matches, but the storage class is wrong.
+			assertRefusedRetries(t, db, agySuccess)
+			evidenceSQL(t, db, "DELETE FROM invocations")
+			assertRefusedRetries(t, db, agySuccess)
+			next := strings.Replace(agySuccess, `"c"`, `"next"`, 1)
+			want := strings.Replace(successReply, `"c"`, `"next"`, 1)
+			checkReceipt(t, next, want)
+			checkReceipt(t, next, want)
+			evidenceCounts(t, 1, 0, 2, 0)
+		})
+	}
+	t.Run("duplicate", func(t *testing.T) {
+		db := recoveryDB(t)
+		checkReceipt(t, agySuccess, successReply)
+		evidenceSQL(t, db, `INSERT INTO agy_completions
+ SELECT version,source,session,CAST(call AS BLOB),tag FROM agy_completions`)
+		assertRefusedRetries(t, db, agySuccess)
+	})
+}
+
+func TestAgyRecoverySurvivingRowIdentity(t *testing.T) {
+	for _, table := range []struct{ name, other, session string }{
+		{"invocations", "desires", "instance_id"},
+		{"desires", "invocations", "session_id"},
+	} {
+		for _, change := range []string{
+			"id=CAST(id AS BLOB), metadata='{}'",
+			"id='other', source=CAST(source AS BLOB)",
+			"id='other', " + table.session + "=CAST(" + table.session + " AS BLOB)",
+		} {
+			t.Run(table.name+"/"+change, func(t *testing.T) {
+				db := recoveryDB(t)
+				checkReceipt(t, failureEvent(), failureReply)
+				evidenceSQL(t, db, "DELETE FROM agy_completions")
+				evidenceSQL(t, db, "DELETE FROM "+table.other)
+				evidenceSQL(t, db, "UPDATE "+table.name+" SET "+change)
+				assertRefusedRetries(t, db, failureEvent())
+			})
 		}
 	}
 }

@@ -101,10 +101,10 @@ func (c AgyCompletion) snapshot(ctx context.Context, tx *sql.Tx) (manifest, erro
 
 func (q evidenceQuery) read(ctx context.Context, tx *sql.Tx, c AgyCompletion) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+q.columns+` FROM `+q.table+`
- WHERE id IN (?,?) OR (source=? AND `+q.session+`=? AND EXISTS
- (SELECT 1 FROM json_each(metadata) WHERE key='tool_use_id' AND value=?))
+ WHERE CAST(id AS TEXT) IN (?,?) OR (CAST(source AS TEXT)=? AND CAST(`+q.session+` AS TEXT)=? AND EXISTS
+ (SELECT 1 FROM json_each(metadata) WHERE key='tool_use_id' AND CAST(value AS TEXT)=?))
  OR EXISTS
- (SELECT 1 FROM json_each(metadata) WHERE key=? AND value=?) LIMIT 3`,
+ (SELECT 1 FROM json_each(metadata) WHERE key=? AND CAST(value AS TEXT)=?) LIMIT 3`,
 		q.id, q.companion, c.Source, c.Session, c.Call, c.CompanionLink, c.Invocation)
 	if err != nil {
 		return err
@@ -145,10 +145,17 @@ func (q evidenceQuery) read(ctx context.Context, tx *sql.Tx, c AgyCompletion) er
 }
 
 func (c AgyCompletion) proof(ctx context.Context, tx *sql.Tx) ([]byte, error) {
-	var n int
+	// SQLite permits byte-identical TEXT and BLOB keys to coexist. Probe
+	// both forms through the primary key, but accept only one all-TEXT key.
+	var n, canonical int
 	var tag any
-	err := tx.QueryRowContext(ctx, `SELECT count(*),tag FROM agy_completions
- WHERE version=? AND source=? AND session=? AND call=?`, c.Version, c.Source, c.Session, c.Call).Scan(&n, &tag)
+	err := tx.QueryRowContext(ctx, `SELECT count(*),
+ count(*) FILTER (WHERE typeof(version)='text' AND typeof(source)='text'
+ AND typeof(session)='text' AND typeof(call)='text'), tag
+ FROM agy_completions
+ WHERE version IN (?1, CAST(?1 AS BLOB)) AND source IN (?2, CAST(?2 AS BLOB))
+ AND session IN (?3, CAST(?3 AS BLOB)) AND call IN (?4, CAST(?4 AS BLOB))`,
+		c.Version, c.Source, c.Session, c.Call).Scan(&n, &canonical, &tag)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +163,7 @@ func (c AgyCompletion) proof(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 		return nil, nil
 	}
 	proof, ok := tag.([]byte)
-	if n != 1 || !ok || len(proof) != sha256.Size {
+	if n != 1 || canonical != 1 || !ok || len(proof) != sha256.Size {
 		return nil, errEvidence
 	}
 	return proof, nil
@@ -210,7 +217,7 @@ func (c AgyCompletion) CompleteAgy(ctx context.Context, path string, key, raw []
 		// Never reassign either reserved desire ID to a new event.
 		var referenced bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
- SELECT 1 FROM recoveries WHERE desire_id IN (?,?))`, c.Desire, c.CompanionDesire).Scan(&referenced); err != nil {
+ SELECT 1 FROM recoveries WHERE CAST(desire_id AS TEXT) IN (?,?))`, c.Desire, c.CompanionDesire).Scan(&referenced); err != nil {
 			return err
 		}
 		if referenced {
