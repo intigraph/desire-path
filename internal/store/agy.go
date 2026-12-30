@@ -206,6 +206,16 @@ func (c AgyCompletion) CompleteAgy(ctx context.Context, path string, key, raw []
 		if len(rows.Invocations)+len(rows.Desires) != 0 {
 			return errEvidence
 		}
+		// A later success can retain the only trace of a deleted failure.
+		// Never reassign either reserved desire ID to a new event.
+		var referenced bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM recoveries WHERE desire_id IN (?,?))`, c.Desire, c.CompanionDesire).Scan(&referenced); err != nil {
+			return err
+		}
+		if referenced {
+			return errEvidence
+		}
 		w := &completionWriter{tx: tx, expected: newManifest()}
 		if err := write(w); err != nil {
 			return err

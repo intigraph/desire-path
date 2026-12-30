@@ -104,6 +104,10 @@ failure as `wrong-argument`. That changes a signed column. Retrying the
 original failure then fails with empty stdout, even though the later
 success can still be confirmed. Recovery never refreshes a stale proof.
 
+If only a recovery row survives, its reference to the original or companion
+desire ID still prevents reuse. Both identical and changed retries fail with
+empty stdout. The check runs before ingestion in the same transaction.
+
 The database and key directory must be trusted. Loss of the whole database
 or deletion of every trace of a call is indistinguishable from first use.
 

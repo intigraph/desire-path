@@ -255,6 +255,24 @@ func TestAgyRecoveryNoRepeatedDetection(t *testing.T) {
 	evidenceSQL(t, db, "CREATE TRIGGER stop BEFORE INSERT ON recoveries BEGIN SELECT RAISE(ABORT,'repeated recovery'); END")
 	checkReceipt(t, input, want)
 	evidenceCounts(t, 2, 1, 2, 1)
+
+	// Lose the failure's signed rows and proof, leaving only the reference
+	// from the corrected call's recovery.
+	evidenceSQL(t, db, "DELETE FROM agy_completions WHERE call='c'")
+	evidenceSQL(t, db, "DELETE FROM invocations WHERE json_extract(metadata,'$.tool_use_id')='c'")
+	evidenceSQL(t, db, "DELETE FROM desires WHERE id IN (SELECT desire_id FROM recoveries)")
+	evidenceCounts(t, 1, 0, 1, 1)
+	var before, after int
+	if err := db.QueryRow("PRAGMA data_version").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	for _, retry := range []string{failureEvent(), strings.Replace(failureEvent(), "private", "different", 1)} {
+		checkReceipt(t, retry, "")
+		evidenceCounts(t, 1, 0, 1, 1)
+		if err := db.QueryRow("PRAGMA data_version").Scan(&after); err != nil || before != after {
+			t.Fatalf("retry wrote database %d -> %d: %v", before, after, err)
+		}
+	}
 }
 
 func TestAgyRecoveryCompanionPolicy(t *testing.T) {
