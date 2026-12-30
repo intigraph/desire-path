@@ -38,7 +38,7 @@ session_id, tool_use_id and an initialized local database. It emits only a
 verified JSON receipt, even with --json. Duplicate calls, filtered calls and
 unconfirmed writes exit nonzero without a receipt.
 Add --agy-recovery-key on first delivery and retries to allow byte-identical
-retries under unchanged policy. Use a private regular file containing exactly
+retries under unchanged policy. Use an owner-only regular file containing exactly
 32 raw bytes. Legacy, withheld and redacted events cannot be recovered.
 
 Use "dp ingest --source <name>" with data piped to stdin.`,
@@ -270,7 +270,7 @@ func reportMetrics(s store.Store, sourceName string, started time.Time, status i
 }
 
 func init() {
-	ingestCmd.Flags().StringVar(&agyRecoveryKey, "agy-recovery-key", "", "private key file for recoverable --agy-receipt deliveries")
+	ingestCmd.Flags().StringVar(&agyRecoveryKey, "agy-recovery-key", "", "owner-only key file for recoverable --agy-receipt deliveries")
 	ingestCmd.Flags().BoolVar(&agyReceipt, "agy-receipt", false, "confirm local storage with an agy-completion-v1 JSON receipt")
 	ingestCmd.Flags().StringVar(&ingestSource, "source", "", "source plugin name (required)")
 	rootCmd.AddCommand(ingestCmd)

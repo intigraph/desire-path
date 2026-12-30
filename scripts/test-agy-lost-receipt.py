@@ -1,6 +1,7 @@
 """Reproduce lost stdout and test whether stored rows distinguish changed events."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,52 @@ def check(root, dp, name, policy, changed):
     return rows != other
 
 
+def recover(root, dp):
+    root.mkdir()
+    key = root / "fixture.key"
+    with key.open("xb") as f:
+        key.chmod(0o600)
+        f.write(os.urandom(32))
+    db = root / "local.db"
+    env = {"HOME": str(root), "PATH": os.defpath}
+    argv = [dp, "--db", db]
+    subprocess.run(argv + ["migrate"], env=env, check=True, capture_output=True)
+    argv += ["ingest", "--source", "agy", "--agy-receipt"]
+    flags = ["--agy-recovery-key", key]
+    event = json.dumps({
+        "session_id": "s", "tool_use_id": "c", "tool_name": "Bash",
+        "hook_event_name": "PostToolUseFailure", "tool_input": {"command": "private"},
+        "tool_response": {"error": "oops"},
+    }).encode()
+
+    def send(raw, options=flags):
+        return subprocess.run(argv + options, env=env, input=raw, capture_output=True)
+
+    def evidence():
+        with sqlite3.connect(db) as conn:
+            return [conn.execute("SELECT * FROM " + name).fetchall()
+                    for name in ("invocations", "desires", "agy_completions", "recoveries")]
+
+    subprocess.run(argv + flags, env=env, input=event, stdout=subprocess.DEVNULL, check=True)
+    before = evidence()
+    assert list(map(len, before)) == [1, 1, 1, 0]
+    proof, = before[2]
+    assert proof[:4] == ("agy-completion-v1", "agy", "s", "c")
+    assert len(proof) == 5 and len(proof[4]) == 32
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.map(send, [event, event])
+    assert a.returncode == b.returncode == 0 and a.stdout == b.stdout
+    assert json.loads(a.stdout) == {
+        "payload": "agy-completion-v1", "source": "agy", "session_id": "s",
+        "tool_use_id": "c", "outcome": "failure", "recorded": True,
+    }
+    for result in (send(event + b" "), send(event, []), send(event, ["--agy-recovery-key", ""]),
+                   send(event.replace(b"oops", b" oops "))):
+        assert result.returncode > 0 and not result.stdout
+    assert evidence() == before
+    print("Opt-in: two simultaneous retries and four refusals left all rows unchanged.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dp", type=Path)
@@ -82,6 +129,8 @@ if __name__ == "__main__":
             check(root, dp, "withheld", 'no_store = ["source:agy"]\n', (b"alfa", b"beta")),
             check(root, dp, "trimmed", "", (b"oops", b" oops ")),
         ]
+        if os.name == "posix":
+            recover(root / "recover", dp)
     if args.require_identity and not all(distinguishable):
         raise SystemExit("Cannot prove original event identity from these rows")
     if not args.require_identity and any(distinguishable):

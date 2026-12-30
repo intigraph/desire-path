@@ -69,11 +69,12 @@ identity. See the [prospective design](../plans/012-agy-receipt-recovery.md).
 
 Run `python3 scripts/test-agy-lost-receipt.py ./dp` against a local build.
 The fixture discards first stdout, retries twice, changes the event and then
-filters the tool. Each repeat must fail with empty stdout and leave one
+filters the tool. Each default repeat must fail with empty stdout and leave one
 invocation and one desire unchanged. Independent first writes demonstrate
 the same stored evidence after excluding writer time for both a withheld
 command change and an error whitespace change. Add `--require-identity`
-to reproduce the failing prerequisite (exit 1). Distinguishing those two
+to reproduce the failing prerequisite (exit 1). The POSIX fixture also tests
+opt-in recovery with two concurrent processes and a temporary synthetic key. Distinguishing those two
 controls alone would still be insufficient to certify arbitrary events.
 
 ### Opt-in recovery (implemented)
