@@ -342,6 +342,10 @@ func hasColumn(ctx context.Context, q queryRower, table, column string) (bool, e
 // time limit could otherwise stop a migration on every call; New, run by
 // any ordinary command, creates and migrates the store.
 func NewCurrent(dbPath string) (*SQLiteStore, error) {
+	return newCurrent(dbPath, false)
+}
+
+func newCurrent(dbPath string, immediate bool) (*SQLiteStore, error) {
 	path, err := filepath.Abs(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve database: %w", err)
@@ -354,6 +358,9 @@ func NewCurrent(dbPath string) (*SQLiteStore, error) {
 	u := url.URL{Scheme: "file", Path: path}
 	// mode=rw: open read-write, but never create the file.
 	query := url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(5000)"}}
+	if immediate {
+		query.Set("_txlock", "immediate")
+	}
 	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {

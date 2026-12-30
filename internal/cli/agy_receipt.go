@@ -131,16 +131,23 @@ func recordAgyCompletion(h *hookRun, raw []byte, cfg *config.Config, path string
 	if failed {
 		outcome = "failure"
 	}
-	s, err := store.NewCurrent(path)
-	if err != nil {
-		return empty, err
-	}
-	defer s.Close()
 	key, err := json.Marshal([]string{"agy-completion-v1", fields.InstanceID, call})
 	if err != nil {
 		return empty, err
 	}
 	ctx := ingest.WithUniqueCall(context.Background(), string(key), time.Now())
+	if agyRecoveryKey != "" {
+		receipt := completionReceipt{"agy-completion-v1", "agy", fields.InstanceID, call, outcome, true}
+		if err := recoverableCompletion(ctx, raw, cfg, path, fields, receipt); err != nil {
+			return empty, err
+		}
+		return receipt, nil
+	}
+	s, err := store.NewCurrent(path)
+	if err != nil {
+		return empty, err
+	}
+	defer s.Close()
 	ctx = ingest.OnInvocationStored(ctx, h.markInvocationStored)
 	inv, err := ingest.IngestFieldsWithNoStore(ctx, s, fields, "agy", cfg.NoStoreRule())
 	if err != nil {

@@ -61,3 +61,62 @@ using normalized completion fixtures. It verifies two receipts, one failure,
 withheld text, duplicate rejection and ordinary JSON output. It also replays
 a success with an insert trigger that ignores the write and checks for a
 nonzero exit and empty stdout.
+
+## Lost receipt recovery
+
+Default receipts still reject duplicates. Ordinary schema 8 rows lose event
+identity. See the [prospective design](../plans/012-agy-receipt-recovery.md).
+
+Run `python3 scripts/test-agy-lost-receipt.py ./dp` against a local build.
+The fixture discards first stdout, retries twice, changes the event and then
+filters the tool. Each default repeat must fail with empty stdout and leave one
+invocation and one desire unchanged. Independent first writes demonstrate
+the same stored evidence after excluding writer time for both a withheld
+command change and an error whitespace change. Add `--require-identity`
+to reproduce the failing prerequisite (exit 1). The POSIX fixture also tests
+opt-in recovery with two concurrent processes and a temporary synthetic key. Distinguishing those two
+controls alone would still be insufficient to certify arbitrary events.
+
+### Opt-in recovery (implemented)
+
+Use `--agy-receipt --agy-recovery-key PATH` on the first attempt and all retries.
+The file must contain exactly 32 random bytes in a trusted directory outside
+the database. Use a private regular file with mode 0400 or 0600. Symlinks and
+platforms without these modes are unsupported. The command never creates
+keys. Loss or rotation prevents verification of previous completions.
+
+The first eligible delivery creates an optional `agy_completions` table
+inside the same immediate SQLite transaction as the call. Each entry holds
+the version, source, session, call and one HMAC-SHA256 tag. The tag binds
+the exact stdin bytes (including whitespace), outcome, configuration,
+an opaque fingerprint of companion settings (including declared agent),
+and all invocation and desire columns,
+including argument desires and linked companions. No extra event text is
+saved. Existing databases need no schema upgrade.
+
+Resend identical bytes under the same policy to retrieve the original
+receipt. A retry checks the stored rows without running ingestion again.
+Legacy or partial records, altered evidence, duplicate JSON keys at any
+depth, replacement characters, credential redaction and no-store calls
+fail with empty stdout. Never fall back to ordinary ingestion on refusal.
+A later success with corrected arguments can recategorize the original
+failure as `wrong-argument`. That changes a signed column. Retrying the
+original failure then fails with empty stdout, even though the later
+success can still be confirmed. Recovery never refreshes a stale proof.
+
+Receipt lookup checks both TEXT and BLOB representations of each key field.
+A byte-equivalent BLOB key or duplicate candidate invalidates replay.
+Surviving row IDs, call identities and recovery references also block first
+delivery when stored as byte-equivalent BLOBs.
+
+If only a recovery row survives, its reference to the original or companion
+desire ID still prevents reuse. Both identical and changed retries fail with
+empty stdout. The check runs before ingestion in the same transaction.
+
+The database and key directory must be trusted. Loss of the whole database
+or deletion of every trace of a call is indistinguishable from first use.
+
+Run `go test ./internal/cli -run TestAgyRecovery` for isolated key, crash,
+concurrency, tampering and lost-output fixtures. Review key custody, hook
+latency on large stores, and any changes to the signed fields or policy
+before enabling this mode.

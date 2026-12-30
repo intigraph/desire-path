@@ -21,6 +21,7 @@ import (
 
 var ingestSource string
 var agyReceipt bool
+var agyRecoveryKey string
 
 var ingestCmd = &cobra.Command{
 	Use:   "ingest",
@@ -36,6 +37,9 @@ For normalized agy-completion-v1 input, --agy-receipt requires --source agy,
 session_id, tool_use_id and an initialized local database. It emits only a
 verified JSON receipt, even with --json. Duplicate calls, filtered calls and
 unconfirmed writes exit nonzero without a receipt.
+Add --agy-recovery-key on first delivery and retries to allow byte-identical
+retries under unchanged policy. Use an owner-only regular file containing exactly
+32 raw bytes. Legacy, withheld and redacted events cannot be recovered.
 
 Use "dp ingest --source <name>" with data piped to stdin.`,
 	Example: `  # Ingest a Claude Code tool call
@@ -47,9 +51,14 @@ Use "dp ingest --source <name>" with data piped to stdin.`,
   # Confirm a normalized agy completion
   dp ingest --source agy --agy-receipt < completion.json
 
+  dp ingest --source agy --agy-receipt --agy-recovery-key ~/.dp/receipt.key < completion.json
+
   # Ingest with JSON output
   echo '{"tool":"Read","input":{"path":"foo.txt"}}' | dp ingest --source claude-code --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("agy-recovery-key") && (!agyReceipt || agyRecoveryKey == "") {
+			return errAgyReceipt
+		}
 		if agyReceipt {
 			if ingestSource != "agy" || len(args) != 0 {
 				return errAgyReceipt
@@ -261,6 +270,7 @@ func reportMetrics(s store.Store, sourceName string, started time.Time, status i
 }
 
 func init() {
+	ingestCmd.Flags().StringVar(&agyRecoveryKey, "agy-recovery-key", "", "owner-only key file for recoverable --agy-receipt deliveries")
 	ingestCmd.Flags().BoolVar(&agyReceipt, "agy-receipt", false, "confirm local storage with an agy-completion-v1 JSON receipt")
 	ingestCmd.Flags().StringVar(&ingestSource, "source", "", "source plugin name (required)")
 	rootCmd.AddCommand(ingestCmd)
