@@ -114,6 +114,18 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 	}
 	defer tx.Rollback()
 
+	if err := detectRecovery(ctx, tx, inv); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type completionSQL interface {
+	queryRower
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func detectRecovery(ctx context.Context, tx completionSQL, inv model.Invocation) error {
 	// Stored timestamps are UTC RFC3339Nano. Strip Z so a whole second
 	// sorts before its fractional successors, preserving nanosecond precision.
 	end := inv.Timestamp.UTC()
@@ -121,7 +133,7 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 	const layout = "2006-01-02T15:04:05.999999999"
 	var desireID string
 	var failedInput sql.NullString
-	err = tx.QueryRowContext(ctx, precedingFailureSQL,
+	err := tx.QueryRowContext(ctx, precedingFailureSQL,
 		start.Format("2006-01-02T15:04:05"), inv.ToolName, inv.Source, inv.InstanceID, start.Format(layout), end.Format(layout),
 	).Scan(&desireID, &failedInput)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -167,7 +179,7 @@ func (s *SQLiteStore) DetectAndRecordRecovery(ctx context.Context, inv model.Inv
 			return fmt.Errorf("categorize recovered desire: %w", err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ArgumentDiff compares a failed call's input with the input of the call that
@@ -319,9 +331,13 @@ func (s *SQLiteStore) RecoveryStats(ctx context.Context) ([]model.RecoveryStat, 
 
 // RecordDesire persists a single failed tool call.
 func (s *SQLiteStore) RecordDesire(ctx context.Context, d model.Desire) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO desires (id, tool_name, tool_input, error, category, source, session_id, cwd, timestamp, metadata)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	return insertDesire(ctx, s.db, desireValues(d))
+}
+
+const desireColumns = "id, tool_name, tool_input, error, category, source, session_id, cwd, timestamp, metadata"
+
+func desireValues(d model.Desire) []any {
+	return []any{
 		d.ID,
 		d.ToolName,
 		nullableJSON(d.ToolInput),
@@ -332,7 +348,13 @@ func (s *SQLiteStore) RecordDesire(ctx context.Context, d model.Desire) error {
 		nullableString(d.CWD),
 		d.Timestamp.UTC().Format(time.RFC3339Nano),
 		nullableJSON(d.Metadata),
-	)
+	}
+}
+
+func insertDesire(ctx context.Context, db completionSQL, values []any) error {
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO desires (`+desireColumns+`)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, values...)
 	if err != nil {
 		return fmt.Errorf("insert desire: %w", err)
 	}
@@ -743,9 +765,13 @@ func (s *SQLiteStore) InspectPath(ctx context.Context, opts InspectOpts) (*Inspe
 
 // RecordInvocation persists a single tool invocation.
 func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation) error {
-	result, err := s.db.ExecContext(ctx,
-		`INSERT INTO invocations (id, source, instance_id, host_id, tool_name, is_error, error, cwd, timestamp, metadata, turn_id, turn_sequence, turn_length)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	return insertInvocation(ctx, s.db, invocationValues(inv))
+}
+
+const invocationColumns = "id, source, instance_id, host_id, tool_name, is_error, error, cwd, timestamp, metadata, turn_id, turn_sequence, turn_length"
+
+func invocationValues(inv model.Invocation) []any {
+	return []any{
 		inv.ID,
 		inv.Source,
 		nullableString(inv.InstanceID),
@@ -759,7 +785,13 @@ func (s *SQLiteStore) RecordInvocation(ctx context.Context, inv model.Invocation
 		inv.TurnID,
 		inv.TurnSequence,
 		inv.TurnLength,
-	)
+	}
+}
+
+func insertInvocation(ctx context.Context, db completionSQL, values []any) error {
+	result, err := db.ExecContext(ctx,
+		`INSERT INTO invocations (`+invocationColumns+`)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, values...)
 	if err != nil {
 		return fmt.Errorf("insert invocation: %w", err)
 	}

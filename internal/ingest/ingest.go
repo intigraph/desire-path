@@ -371,3 +371,25 @@ func extraString(extra map[string]json.RawMessage, key string) string {
 	}
 	return s
 }
+
+// CompleteAgy reserves every possible row ID, including absent companions,
+// so a stray partial write cannot be mistaken for a new delivery.
+func CompleteAgy(ctx context.Context, path string, key, raw []byte, c store.AgyCompletion, fields *source.Fields, rule redact.NoStore) error {
+	identify(ctx, "", &c.Invocation)
+	identify(ctx, "desire", &c.Desire)
+	identify(ctx, "review", &c.Review)
+	identify(ctx, "review-desire", &c.ReviewDesire)
+	if c.Invocation == "" {
+		return ErrInvalidCall
+	}
+	return c.CompleteAgy(ctx, path, key, raw, func(s store.Store) error {
+		inv, err := IngestFieldsWithNoStore(ctx, s, fields, "agy", rule)
+		if err != nil {
+			return err
+		}
+		if inv.ID != c.Invocation || inv.InstanceID != c.Session || inv.IsError != (c.Outcome == "failure") {
+			return ErrInvalidCall
+		}
+		return nil
+	})
+}

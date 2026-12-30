@@ -64,8 +64,8 @@ nonzero exit and empty stdout.
 
 ## Lost receipt recovery
 
-Offline investigation complete. Schema 8 loses event identity, so recovery
-remains disabled. See the [prospective design](../plans/012-agy-receipt-recovery.md).
+Default receipts still reject duplicates. Ordinary schema 8 rows lose event
+identity. See the [prospective design](../plans/012-agy-receipt-recovery.md).
 
 Run `python3 scripts/test-agy-lost-receipt.py ./dp` against a local build.
 The fixture discards first stdout, retries twice, changes the event and then
@@ -75,3 +75,32 @@ the same stored evidence after excluding writer time for both a withheld
 command change and an error whitespace change. Add `--require-identity`
 to reproduce the failing prerequisite (exit 1). Distinguishing those two
 controls alone would still be insufficient to certify arbitrary events.
+
+### Opt-in recovery (implemented)
+
+Use `--agy-receipt --agy-recovery-key PATH` on the first attempt and all retries.
+The file must contain exactly 32 random bytes in a trusted directory outside
+the database. Use a private regular file with mode 0400 or 0600. Symlinks and
+platforms without these modes are unsupported. The command never creates
+keys. Loss or rotation prevents verification of previous completions.
+
+The first eligible delivery creates an optional `agy_completions` table
+inside the same immediate SQLite transaction as the call. Each entry holds
+the version, source, session, call and one HMAC-SHA256 tag. The tag binds
+the exact stdin bytes (including whitespace), outcome, configuration,
+review settings, declared agent and all invocation and desire columns,
+including argument desires and review companions. No extra event text is
+saved. Existing databases need no schema upgrade.
+
+Resend identical bytes under the same policy to retrieve the original
+receipt. A retry checks the stored rows without running ingestion again.
+Legacy or partial records, altered evidence, duplicate JSON keys at any
+depth, replacement characters, credential redaction and no-store calls
+fail with empty stdout. Never fall back to ordinary ingestion on refusal.
+The database and key directory must be trusted. Loss of the whole database
+or deletion of every trace of a call is indistinguishable from first use.
+
+Run `go test ./internal/cli -run TestAgyRecovery` for isolated key, crash,
+concurrency, tampering and lost-output fixtures. Review key custody, hook
+latency on large stores, and any changes to the signed fields or policy
+before enabling this mode.
